@@ -1,0 +1,22 @@
+{
+  "themes": [
+    {
+      "id": "frost_emerald",
+      "titleEn": "Frosty Pine",
+      "titleUk": "Морозна ялинка",
+      "descriptionEn": "Emerald winter look",
+      "descriptionUk": "Смарагдове зимове оформлення",
+      "primaryLight": "#146C52",
+      "primaryDark": "#76DFB8",
+      "secondaryLight": "#B7242A",
+      "secondaryDark": "#FF8884",
+      "backgroundLight": "#F1FBF7",
+      "backgroundDark": "#091815",
+      "surfaceVariantLight": "#D9F0E6",
+      "surfaceVariantDark": "#122A25",
+      "tertiary": "#F4C55E",
+      "usesNewYearLogo": true,
+      "isFestive": true
+    }
+  ]
+}

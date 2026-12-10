@@ -1,0 +1,327 @@
+<resources>
+    <string name="app_name">Babofon</string>
+
+    <!-- Navigation -->
+    <string name="nav_phone">Phone</string>
+    <string name="nav_contacts">Contacts</string>
+    <string name="nav_messages">Messages</string>
+    <string name="settings_title">Settings</string>
+
+    <!-- Search & Common -->
+    <string name="search_phone_hint">Search name or number</string>
+    <string name="search_contacts_hint">Search contacts</string>
+    <string name="search_messages_hint">Search messages</string>
+    <string name="favorites_title">Favorites</string>
+    <string name="action_call">Call</string>
+    <string name="action_sms">SMS</string>
+    <string name="action_dialpad">Open dialpad</string>
+    <string name="action_add_contact">Add contact</string>
+    <string name="action_new_message">New message</string>
+    <string name="action_back">Back</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_backspace">Backspace</string>
+    <string name="action_remove">Remove</string>
+
+    <!-- SIM -->
+    <string name="sim_1">SIM 1</string>
+    <string name="sim_2">SIM 2</string>
+    <string name="sim_slot_n">SIM %1$d</string>
+    <string name="sim_ask">Always ask</string>
+
+    <!-- Phone filters & placeholder -->
+    <string name="filter_all">All</string>
+    <string name="filter_missed">Missed</string>
+    <string name="filter_incoming">Incoming</string>
+    <string name="dialpad_preview_hint">Enter number</string>
+
+    <!-- Onboarding / Permissions -->
+    <string name="onboarding_title">Permissions Required</string>
+    <string name="onboarding_subtitle">Grant access to calls, contacts, SMS, notifications, and Bluetooth to work as intended.</string>
+    <string name="onboarding_grant_permissions">Grant Permissions</string>
+    <string name="onboarding_open_settings">Open App Settings</string>
+    <string name="onboarding_permissions_granted">All required runtime permissions granted</string>
+    <string name="onboarding_permissions_missing">Waiting for required permissions</string>
+    <string name="onboarding_roles_title">Default App Roles</string>
+    <string name="onboarding_roles_note">Set this app as Default Phone and Default SMS App to handle incoming calls, blocklists, and SMS.</string>
+    <string name="onboarding_role_dialer">Default Phone App</string>
+    <string name="onboarding_role_sms">Default SMS App</string>
+    <string name="onboarding_role_set">Set Default</string>
+    <string name="onboarding_role_active">Active</string>
+    <string name="onboarding_role_switch">Switch</string>
+    <string name="onboarding_continue">Continue to App</string>
+    <string name="onboarding_waiting_hint">Please grant all runtime permissions above to continue.</string>
+    <string name="onboarding_denied_settings_hint">If the system prompt no longer appears, tap Open App Settings to grant permissions manually.</string>
+
+    <!-- Permission groups -->
+    <string name="perm_contacts_title">Contacts</string>
+    <string name="perm_contacts_desc">Read, create, and edit your contacts.</string>
+    <string name="perm_phone_title">Phone &amp; Call Log</string>
+    <string name="perm_phone_desc">Make calls, read SIM info, and view call history.</string>
+    <string name="perm_sms_title">SMS Messages</string>
+    <string name="perm_sms_desc">Read, send, and receive SMS messages.</string>
+    <string name="perm_notifications_title">Notifications</string>
+    <string name="perm_notifications_desc">Show incoming call alerts and new SMS notifications.</string>
+    <string name="perm_bluetooth_title">Bluetooth Devices</string>
+    <string name="perm_bluetooth_desc">Route call audio to Bluetooth headsets.</string>
+
+    <!-- Settings -->
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_theme_mode">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_language">Language</string>
+    <string name="lang_system">System</string>
+    <string name="lang_en">English</string>
+    <string name="lang_uk">Українська</string>
+    <string name="settings_sim_section">Dual SIM</string>
+    <string name="settings_default_sim">Default SIM</string>
+    <string name="settings_roles_section">System Roles &amp; Permissions</string>
+    <string name="settings_diagnostics">Blocklist &amp; Backup</string>
+
+    <!-- Contacts -->
+    <string name="contacts_empty">No contacts found.</string>
+    <string name="contacts_no_phone">No phone number</string>
+    <string name="contact_create_title">New Contact</string>
+    <string name="contact_edit_title">Edit Contact</string>
+    <string name="contact_save">Save</string>
+    <string name="contact_edit">Edit</string>
+    <string name="contact_delete">Delete</string>
+    <string name="contact_delete_title">Delete contact?</string>
+    <string name="contact_delete_message">This contact will be deleted from your device and synced accounts.</string>
+    <string name="contact_delete_confirm">Delete</string>
+    <string name="contact_cancel">Cancel</string>
+    <string name="contact_favorite_add">Add to favorites</string>
+    <string name="contact_favorite_remove">Remove from favorites</string>
+    <string name="contact_account_label">Save to account</string>
+    <string name="contact_account_device">On device (local)</string>
+    <string name="contact_first_name">First name</string>
+    <string name="contact_last_name">Last name</string>
+    <string name="contact_phone_hint">Phone number</string>
+    <string name="contact_add_phone">Add phone</string>
+    <string name="contact_email_hint">Email</string>
+    <string name="contact_add_email">Add email</string>
+    <string name="contact_address_hint">Address</string>
+    <string name="contact_birthday_hint">Birthday (YYYY-MM-DD)</string>
+    <string name="contact_birthday_label">Birthday</string>
+    <string name="contact_birthday_pick">Pick date</string>
+    <string name="contact_note_hint">Note</string>
+    <string name="contact_photo_pick">Choose photo</string>
+    <string name="contact_photo_remove">Remove photo</string>
+    <string name="contact_section_phones">Phones</string>
+    <string name="contact_section_emails">Emails</string>
+    <string name="contact_section_info">Details</string>
+    <string name="contact_error_empty">Enter at least a name, phone number, or email.</string>
+    <string name="contact_save_error">Failed to save contact.</string>
+    <string name="contact_not_found">Contact not found.</string>
+    <string name="error_no_email_app">No email app installed.</string>
+    <string name="error_generic_load">Failed to load data.</string>
+    <string name="label_mobile">Mobile</string>
+    <string name="label_work">Work</string>
+    <string name="label_home">Home</string>
+    <string name="label_personal">Personal</string>
+    <string name="label_other">Other</string>
+
+    <!-- InCall & Call Log -->
+    <string name="filter_outgoing">Outgoing</string>
+    <string name="call_status_incoming">Incoming call</string>
+    <string name="call_status_dialing">Calling…</string>
+    <string name="call_status_active">In call</string>
+    <string name="call_status_holding">On hold</string>
+    <string name="call_status_disconnecting">Ending…</string>
+    <string name="call_status_disconnected">Call ended</string>
+    <string name="call_status_select_sim">Select SIM</string>
+    <string name="call_action_answer">Answer</string>
+    <string name="call_action_decline">Decline</string>
+    <string name="call_action_hangup">End call</string>
+    <string name="call_action_mute">Mute</string>
+    <string name="call_action_unmute">Unmute</string>
+    <string name="call_action_keypad">Keypad</string>
+    <string name="call_action_speaker">Speaker</string>
+    <string name="call_action_bluetooth">Bluetooth</string>
+    <string name="call_bluetooth_phone">Phone audio</string>
+    <string name="call_action_hold">Hold</string>
+    <string name="call_action_unhold">Resume</string>
+    <string name="call_action_swap">Swap</string>
+    <string name="call_action_merge">Merge</string>
+    <string name="call_return_banner">Tap to return to active call</string>
+    <string name="call_choose_sim_title">Choose SIM to call</string>
+    <string name="call_error_empty_number">Enter a phone number.</string>
+    <string name="call_error_unavailable">Telecom service unavailable.</string>
+    <string name="call_error_failed">Failed to place call.</string>
+    <string name="call_delete_confirm_title">Delete from history?</string>
+    <string name="call_delete_confirm_message">Selected call history entries will be permanently deleted.</string>
+    <string name="call_private_number">Private number</string>
+    <string name="call_unknown_number">Unknown</string>
+    <string name="call_payphone_number">Payphone</string>
+    <string name="call_log_empty">No call history yet.</string>
+    <string name="call_detail_duration">Duration</string>
+    <string name="call_detail_save_contact">Save to contacts</string>
+    <string name="call_detail_open_contact">Open contact</string>
+    <string name="call_detail_copy">Copy number</string>
+    <string name="call_detail_copied">Number copied</string>
+    <string name="call_detail_delete">Delete from history</string>
+    <string name="notif_channel_incoming">Incoming calls</string>
+    <string name="notif_channel_ongoing">Ongoing calls</string>
+    <string name="notif_incoming_call">Incoming call</string>
+    <string name="notif_ongoing_call">Call in progress</string>
+
+    <!-- SMS Messages -->
+    <string name="sms_tab_all">All</string>
+    <string name="sms_tab_archived">Archived</string>
+    <string name="sms_empty">No SMS conversations yet.</string>
+    <string name="sms_archived_empty">No archived conversations.</string>
+    <string name="sms_input_hint">Text message</string>
+    <string name="sms_send">Send</string>
+    <string name="sms_readonly_notice">This sender does not accept replies.</string>
+    <string name="sms_status_sending">Sending…</string>
+    <string name="sms_status_sent">Sent</string>
+    <string name="sms_status_delivered">Delivered</string>
+    <string name="sms_status_failed">Failed — tap to retry</string>
+    <string name="sms_pin">Pin to top</string>
+    <string name="sms_unpin">Unpin</string>
+    <string name="sms_archive">Archive</string>
+    <string name="sms_unarchive">Unarchive</string>
+    <string name="sms_mark_read">Mark as read</string>
+    <string name="sms_delete_thread">Delete conversation</string>
+    <string name="sms_delete_thread_title">Delete conversation?</string>
+    <string name="sms_delete_thread_message">All messages in this conversation will be permanently deleted.</string>
+    <plurals name="sms_delete_threads_message">
+        <item quantity="one">Permanently delete %1$d selected conversation?</item>
+        <item quantity="other">Permanently delete %1$d selected conversations?</item>
+    </plurals>
+    <string name="sms_segments_counter">%1$d/%2$d (%3$d SMS)</string>
+    <string name="sms_delete_message">Delete message</string>
+    <string name="sms_delete_message_title">Delete message?</string>
+    <string name="sms_delete_message_body">This message will be permanently deleted.</string>
+    <string name="sms_copy_text">Copy text</string>
+    <string name="sms_copied">Text copied</string>
+    <string name="sms_new_title">New Message</string>
+    <string name="sms_recipient_hint">Name or phone number</string>
+    <string name="sms_start_chat_with">Send to %1$s</string>
+    <string name="sms_default_role_required">Set this app as Default SMS App in Settings to save and manage messages.</string>
+    <string name="sms_send_failed">Failed to send message.</string>
+    <string name="sms_reply">Reply</string>
+    <string name="sms_flash_title">Flash SMS from %1$s</string>
+    <string name="sms_mms_unsupported_title">MMS received</string>
+    <string name="sms_mms_unsupported_body">MMS messages are not supported in SMS-only mode.</string>
+    <string name="notif_channel_sms">SMS messages</string>
+    <string name="sms_warning_title">Confirm writing SMS</string>
+    <string name="sms_warning_message">You are about to write an SMS message. Sending messages may incur carrier charges and cannot be undone once sent.\n\nThis warning can only be disabled in Settings.</string>
+    <string name="sms_warning_continue">Continue</string>
+    <string name="settings_sms_warning_title">SMS compose warning</string>
+    <string name="settings_sms_warning_desc">Show confirmation when trying to write a message</string>
+
+    <!-- Blocklist & Multi-select -->
+    <string name="blocklist_title">Blocked Numbers</string>
+    <string name="blocklist_desc">Block calls and SMS from specific numbers</string>
+    <string name="blocklist_empty">No blocked numbers yet.</string>
+    <string name="blocklist_add">Add number</string>
+    <string name="blocklist_number_hint">Phone number</string>
+    <string name="blocklist_block">Block number</string>
+    <string name="blocklist_unblock">Unblock</string>
+    <string name="blocklist_blocked_msg">Blocked %1$s</string>
+    <string name="blocklist_blocked_count">Blocked numbers: %1$d</string>
+    <string name="blocklist_none_added">Selected numbers are already blocked.</string>
+    <string name="blocklist_unblocked_msg">Unblocked %1$s</string>
+    <string name="blocklist_emergency_error">Emergency numbers cannot be blocked.</string>
+    <string name="blocklist_error_failed">Failed to block number.</string>
+    <string name="blocklist_role_needed">Set this app as Default Phone or SMS App to manage system blocked numbers.</string>
+    <string name="blocklist_block_selected">Block selected</string>
+    <plurals name="selection_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="more_options">More options</string>
+    <string name="action_select_all">Select all</string>
+    <string name="delete_selected">Delete selected</string>
+    <string name="archive_selected">Archive selected</string>
+    <string name="unarchive_selected">Unarchive selected</string>
+    <string name="pin_selected">Pin selected</string>
+    <string name="unpin_selected">Unpin selected</string>
+    <string name="contacts_copy_numbers">Copy numbers</string>
+    <plurals name="contacts_copied_numbers">
+        <item quantity="one">Copied %1$d number</item>
+        <item quantity="other">Copied %1$d numbers</item>
+    </plurals>
+    <string name="contacts_no_numbers_selected">Selected contacts have no phone numbers.</string>
+    <string name="contact_delete_plural_title">Delete selected contacts?</string>
+    <plurals name="contact_delete_plural_message">
+        <item quantity="one">Permanently delete %1$d selected contact from your device?</item>
+        <item quantity="other">Permanently delete %1$d selected contacts from your device?</item>
+    </plurals>
+    <plurals name="contacts_deleted_count">
+        <item quantity="one">Deleted %1$d contact</item>
+        <item quantity="other">Deleted %1$d contacts</item>
+    </plurals>
+    <plurals name="contacts_favorite_added">
+        <item quantity="one">Added %1$d contact to favorites</item>
+        <item quantity="other">Added %1$d contacts to favorites</item>
+    </plurals>
+    <plurals name="contacts_favorite_removed">
+        <item quantity="one">Removed %1$d contact from favorites</item>
+        <item quantity="other">Removed %1$d contacts from favorites</item>
+    </plurals>
+
+    <!-- Backup & Restore -->
+    <string name="backup_title">Backup &amp; Restore</string>
+    <string name="backup_desc">Export or restore SMS, call log, contacts (.vcf), blocklist, and settings</string>
+    <string name="backup_export_btn">Create Backup (.zip)</string>
+    <string name="backup_restore_btn">Restore from Backup (.zip)</string>
+    <string name="backup_restore_confirm_title">Restore from backup?</string>
+    <string name="backup_restore_confirm_body">Contacts, call log, SMS, blocklist, and settings will be imported. Duplicates will be skipped.</string>
+    <string name="backup_exporting">Creating backup…</string>
+    <string name="backup_restoring">Restoring backup…</string>
+    <string name="backup_export_done">Backup saved — Contacts: %1$d, SMS: %2$d, calls: %3$d, blocked: %4$d.</string>
+    <string name="backup_restore_done">Restored — Contacts: +%1$d, SMS: +%2$d, calls: +%3$d, blocked: +%4$d (duplicates skipped: %5$d).</string>
+    <string name="backup_sms_role_note">Note: SMS restore requires Default SMS role.</string>
+    <string name="backup_error">Backup operation failed: %1$s</string>
+    <string name="backup_error_unknown">Unknown backup error</string>
+
+    <!-- Photo Crop & Enlarged Display -->
+    <string name="contact_photo_crop_title">Crop photo</string>
+    <string name="contact_photo_crop_done">Done</string>
+    <string name="contact_photo_crop_reset">Reset</string>
+    <string name="contact_photo_crop_zoom">Zoom</string>
+    <string name="contact_photo_crop_hint">Drag and zoom to choose the area</string>
+    <string name="contact_photo_crop_error">Could not open selected image.</string>
+    <string name="contact_photo_recrop">Adjust area</string>
+    <string name="settings_enlarged_photo_title">Enlarged contact photo</string>
+    <string name="settings_enlarged_photo_desc">Show a half-screen contact photo on calls and contact details</string>
+
+    <!-- Customization & GitHub Updates -->
+    <string name="customization_title">Customization</string>
+    <string name="customization_entry_desc">Themes, New Year effects, snowfall, garlands, and logo</string>
+    <string name="customization_active_pack">Active theme: %1$s</string>
+    <string name="customization_themes_section">Themes &amp; Logo</string>
+    <string name="customization_effects_section">Holiday Effects</string>
+    <string name="customization_remote_pack_default_desc">GitHub customization theme</string>
+    <string name="theme_pack_default_title">Standard</string>
+    <string name="theme_pack_default_desc">Classic look</string>
+    <string name="theme_pack_new_year_title">New Year</string>
+    <string name="theme_pack_new_year_desc">New Year look</string>
+    <string name="effect_bg_title">Festive background glow</string>
+    <string name="effect_bg_desc">Soft winter light accent behind screens and call screen</string>
+    <string name="effect_snow_title">Falling snow</string>
+    <string name="effect_snow_desc">Lightweight non-blocking snowflakes across the screen</string>
+    <string name="effect_garland_title">Top garland</string>
+    <string name="effect_garland_desc">Delicate twinkling lights along the top edge</string>
+    <string name="settings_updates_section">GitHub</string>
+    <string name="github_repo_link_label">GitHub repository</string>
+    <string name="github_installed_version">Installed version: v%1$s</string>
+    <string name="github_check_updates_btn">Update app</string>
+    <string name="github_checking_updates">Checking GitHub…</string>
+    <string name="github_resources_sync_btn">Update customization</string>
+    <string name="github_resources_syncing">Updating…</string>
+    <string name="github_resources_synced">Loaded theme packs: %1$d</string>
+    <string name="github_resources_empty">Repository manifest checked, no custom theme packs found.</string>
+    <string name="github_up_to_date">You are using the latest version (v%1$s).</string>
+    <string name="github_update_available">Update available: v%1$s</string>
+    <string name="github_update_dialog_title">Update v%1$s</string>
+    <string name="github_update_download_btn">Download &amp; Install</string>
+    <string name="github_update_install_btn">Install APK</string>
+    <string name="github_update_downloading">Downloading APK (%1$d%%)…</string>
+    <string name="github_update_unknown_sources_needed">Allow installing updates from this app in system settings, then tap Install again.</string>
+    <string name="github_update_no_apk">This GitHub release has no attached .apk file.</string>
+    <string name="github_error_prefix">GitHub error: %1$s</string>
+</resources>

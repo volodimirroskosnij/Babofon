@@ -1,0 +1,341 @@
+<resources>
+    <string name="app_name">Babofon</string>
+
+    <!-- Навігація -->
+    <string name="nav_phone">Телефон</string>
+    <string name="nav_contacts">Контакти</string>
+    <string name="nav_messages">Повідомлення</string>
+    <string name="settings_title">Налаштування</string>
+
+    <!-- Пошук і спільне -->
+    <string name="search_phone_hint">Ім\'я або номер</string>
+    <string name="search_contacts_hint">Пошук контактів</string>
+    <string name="search_messages_hint">Пошук повідомлень</string>
+    <string name="favorites_title">Обране</string>
+    <string name="action_call">Зателефонувати</string>
+    <string name="action_sms">SMS</string>
+    <string name="action_dialpad">Відкрити клавіатуру</string>
+    <string name="action_add_contact">Додати контакт</string>
+    <string name="action_new_message">Нове повідомлення</string>
+    <string name="action_back">Назад</string>
+    <string name="action_clear">Очистити</string>
+    <string name="action_backspace">Стерти символ</string>
+    <string name="action_remove">Видалити</string>
+
+    <!-- SIM -->
+    <string name="sim_1">SIM 1</string>
+    <string name="sim_2">SIM 2</string>
+    <string name="sim_slot_n">SIM %1$d</string>
+    <string name="sim_ask">Завжди питати</string>
+
+    <!-- Телефон фільтри і заглушка -->
+    <string name="filter_all">Усі</string>
+    <string name="filter_missed">Пропущені</string>
+    <string name="filter_incoming">Вхідні</string>
+    <string name="dialpad_preview_hint">Введіть номер</string>
+
+    <!-- Онбординг / Дозволи -->
+    <string name="onboarding_title">Потрібні дозволи</string>
+    <string name="onboarding_subtitle">Для коректної роботи додатку надайте доступ до дзвінків, контактів, SMS, сповіщень і Bluetooth.</string>
+    <string name="onboarding_grant_permissions">Надати дозволи</string>
+    <string name="onboarding_open_settings">Відкрити налаштування</string>
+    <string name="onboarding_permissions_granted">Усі обов\'язкові дозволи надано</string>
+    <string name="onboarding_permissions_missing">Очікуємо надання обов\'язкових дозволів</string>
+    <string name="onboarding_roles_title">Ролі за замовчуванням</string>
+    <string name="onboarding_roles_note">Оберіть цей додаток для дзвінків і SMS за замовчуванням для прийому дзвінків, чорного списку та SMS.</string>
+    <string name="onboarding_role_dialer">Телефон за замовчуванням</string>
+    <string name="onboarding_role_sms">SMS за замовчуванням</string>
+    <string name="onboarding_role_set">Обрати</string>
+    <string name="onboarding_role_active">Активно</string>
+    <string name="onboarding_role_switch">Змінити</string>
+    <string name="onboarding_continue">Перейти до додатку</string>
+    <string name="onboarding_waiting_hint">Надайте всі обов\'язкові дозволи вище, щоб продовжити.</string>
+    <string name="onboarding_denied_settings_hint">Якщо системне вікно більше не відкривається, натисніть «Відкрити налаштування» і надайте дозволи вручну.</string>
+
+    <!-- Групи дозволів -->
+    <string name="perm_contacts_title">Контакти</string>
+    <string name="perm_contacts_desc">Читання, створення та редагування контактів.</string>
+    <string name="perm_phone_title">Телефон і журнал дзвінків</string>
+    <string name="perm_phone_desc">Дзвінки, інформація про SIM та історія викликів.</string>
+    <string name="perm_sms_title">SMS-повідомлення</string>
+    <string name="perm_sms_desc">Читання, відправка та отримання SMS.</string>
+    <string name="perm_notifications_title">Сповіщення</string>
+    <string name="perm_notifications_desc">Показ вхідних дзвінків і нових SMS.</string>
+    <string name="perm_bluetooth_title">Bluetooth-пристрої</string>
+    <string name="perm_bluetooth_desc">Виведення звуку дзвінка на Bluetooth-гарнітуру.</string>
+
+    <!-- Налаштування -->
+    <string name="settings_appearance">Оформлення</string>
+    <string name="settings_theme_mode">Тема</string>
+    <string name="theme_system">Системна</string>
+    <string name="theme_light">Світла</string>
+    <string name="theme_dark">Темна</string>
+    <string name="settings_language">Мова інтерфейсу</string>
+    <string name="lang_system">Системна</string>
+    <string name="lang_en">English</string>
+    <string name="lang_uk">Українська</string>
+    <string name="settings_sim_section">Dual SIM</string>
+    <string name="settings_default_sim">SIM за замовчуванням</string>
+    <string name="settings_roles_section">Системні ролі та дозволи</string>
+    <string name="settings_diagnostics">Чорний список і бекап</string>
+
+    <!-- Контакти -->
+    <string name="contacts_empty">Контактів не знайдено.</string>
+    <string name="contacts_no_phone">Немає номера телефону</string>
+    <string name="contact_create_title">Новий контакт</string>
+    <string name="contact_edit_title">Редагувати контакт</string>
+    <string name="contact_save">Зберегти</string>
+    <string name="contact_edit">Змінити</string>
+    <string name="contact_delete">Видалити</string>
+    <string name="contact_delete_title">Видалити контакт?</string>
+    <string name="contact_delete_message">Контакт буде видалено з пристрою та синхронізованих акаунтів.</string>
+    <string name="contact_delete_confirm">Видалити</string>
+    <string name="contact_cancel">Скасувати</string>
+    <string name="contact_favorite_add">Додати в обране</string>
+    <string name="contact_favorite_remove">Прибрати з обраного</string>
+    <string name="contact_account_label">Зберегти в акаунт</string>
+    <string name="contact_account_device">На пристрої (локально)</string>
+    <string name="contact_first_name">Ім\'я</string>
+    <string name="contact_last_name">Прізвище</string>
+    <string name="contact_phone_hint">Номер телефону</string>
+    <string name="contact_add_phone">Додати номер</string>
+    <string name="contact_email_hint">Email</string>
+    <string name="contact_add_email">Додати email</string>
+    <string name="contact_address_hint">Адреса</string>
+    <string name="contact_birthday_hint">День народження (РРРР-ММ-ДД)</string>
+    <string name="contact_birthday_label">День народження</string>
+    <string name="contact_birthday_pick">Обрати дату</string>
+    <string name="contact_note_hint">Нотатка</string>
+    <string name="contact_photo_pick">Обрати фото</string>
+    <string name="contact_photo_remove">Прибрати фото</string>
+    <string name="contact_section_phones">Телефони</string>
+    <string name="contact_section_emails">Електронна пошта</string>
+    <string name="contact_section_info">Деталі</string>
+    <string name="contact_error_empty">Введіть хоча б ім\'я, номер телефону або email.</string>
+    <string name="contact_save_error">Не вдалося зберегти контакт.</string>
+    <string name="contact_not_found">Контакт не знайдено.</string>
+    <string name="error_no_email_app">Поштовий додаток не встановлено.</string>
+    <string name="error_generic_load">Не вдалося завантажити дані.</string>
+    <string name="label_mobile">Мобільний</string>
+    <string name="label_work">Робочий</string>
+    <string name="label_home">Домашній</string>
+    <string name="label_personal">Особистий</string>
+    <string name="label_other">Інший</string>
+
+    <!-- Дзвінки та Історія -->
+    <string name="filter_outgoing">Вихідні</string>
+    <string name="call_status_incoming">Вхідний дзвінок</string>
+    <string name="call_status_dialing">Виклик…</string>
+    <string name="call_status_active">Розмова</string>
+    <string name="call_status_holding">На утриманні</string>
+    <string name="call_status_disconnecting">Завершення…</string>
+    <string name="call_status_disconnected">Дзвінок завершено</string>
+    <string name="call_status_select_sim">Оберіть SIM</string>
+    <string name="call_action_answer">Відповісти</string>
+    <string name="call_action_decline">Відхилити</string>
+    <string name="call_action_hangup">Завершити</string>
+    <string name="call_action_mute">Мікрофон</string>
+    <string name="call_action_unmute">Увімк. мікрофон</string>
+    <string name="call_action_keypad">Клавіатура</string>
+    <string name="call_action_speaker">Динамік</string>
+    <string name="call_action_bluetooth">Bluetooth</string>
+    <string name="call_bluetooth_phone">Звук телефону</string>
+    <string name="call_action_hold">Утримати</string>
+    <string name="call_action_unhold">Продовжити</string>
+    <string name="call_action_swap">Перемкнути</string>
+    <string name="call_action_merge">Конференція</string>
+    <string name="call_return_banner">Натисніть, щоб повернутися до дзвінка</string>
+    <string name="call_choose_sim_title">Оберіть SIM для дзвінка</string>
+    <string name="call_error_empty_number">Введіть номер телефону.</string>
+    <string name="call_error_unavailable">Служба дзвінків недоступна.</string>
+    <string name="call_error_failed">Не вдалося здійснити дзвінок.</string>
+    <string name="call_delete_confirm_title">Видалити з історії?</string>
+    <string name="call_delete_confirm_message">Обрані записи історії викликів буде остаточно видалено.</string>
+    <string name="call_private_number">Прихований номер</string>
+    <string name="call_unknown_number">Невідомий</string>
+    <string name="call_payphone_number">Таксофон</string>
+    <string name="call_log_empty">Історія дзвінків порожня.</string>
+    <string name="call_detail_duration">Тривалість</string>
+    <string name="call_detail_save_contact">Зберегти в контакти</string>
+    <string name="call_detail_open_contact">Відкрити контакт</string>
+    <string name="call_detail_copy">Скопіювати номер</string>
+    <string name="call_detail_copied">Номер скопійовано</string>
+    <string name="call_detail_delete">Видалити з історії</string>
+    <string name="notif_channel_incoming">Вхідні дзвінки</string>
+    <string name="notif_channel_ongoing">Активні дзвінки</string>
+    <string name="notif_incoming_call">Вхідний дзвінок</string>
+    <string name="notif_ongoing_call">Триває дзвінок</string>
+
+    <!-- SMS-повідомлення -->
+    <string name="sms_tab_all">Усі</string>
+    <string name="sms_tab_archived">Архів</string>
+    <string name="sms_empty">Повідомлень поки немає.</string>
+    <string name="sms_archived_empty">Архів порожній.</string>
+    <string name="sms_input_hint">Повідомлення</string>
+    <string name="sms_send">Надіслати</string>
+    <string name="sms_readonly_notice">Цей відправник не приймає відповіді.</string>
+    <string name="sms_status_sending">Надсилання…</string>
+    <string name="sms_status_sent">Надіслано</string>
+    <string name="sms_status_delivered">Доставлено</string>
+    <string name="sms_status_failed">Помилка — натисніть, щоб повторити</string>
+    <string name="sms_pin">Закріпити вгорі</string>
+    <string name="sms_unpin">Відкріпити</string>
+    <string name="sms_archive">До архіву</string>
+    <string name="sms_unarchive">Розархівувати</string>
+    <string name="sms_mark_read">Позначити прочитаним</string>
+    <string name="sms_delete_thread">Видалити діалог</string>
+    <string name="sms_delete_thread_title">Видалити діалог?</string>
+    <string name="sms_delete_thread_message">Усі повідомлення в цьому діалозі буде остаточно видалено.</string>
+    <plurals name="sms_delete_threads_message">
+        <item quantity="one">Видалити %1$d обраний діалог назавжди?</item>
+        <item quantity="few">Видалити %1$d обрані діалоги назавжди?</item>
+        <item quantity="many">Видалити %1$d обраних діалогів назавжди?</item>
+        <item quantity="other">Видалити %1$d обраних діалогів назавжди?</item>
+    </plurals>
+    <string name="sms_segments_counter">%1$d/%2$d (%3$d SMS)</string>
+    <string name="sms_delete_message">Видалити повідомлення</string>
+    <string name="sms_delete_message_title">Видалити повідомлення?</string>
+    <string name="sms_delete_message_body">Це повідомлення буде остаточно видалено.</string>
+    <string name="sms_copy_text">Скопіювати текст</string>
+    <string name="sms_copied">Текст скопійовано</string>
+    <string name="sms_new_title">Нове повідомлення</string>
+    <string name="sms_recipient_hint">Ім\'я або номер телефону</string>
+    <string name="sms_start_chat_with">Написати на %1$s</string>
+    <string name="sms_default_role_required">Зробіть цей додаток основним для SMS у Налаштуваннях.</string>
+    <string name="sms_send_failed">Не вдалося надіслати повідомлення.</string>
+    <string name="sms_reply">Відповісти</string>
+    <string name="sms_flash_title">Flash-SMS від %1$s</string>
+    <string name="sms_mms_unsupported_title">Отримано MMS</string>
+    <string name="sms_mms_unsupported_body">MMS-повідомлення не підтримуються у режимі «Тільки SMS».</string>
+    <string name="notif_channel_sms">SMS-повідомлення</string>
+    <string name="sms_warning_title">Попередження перед написанням SMS</string>
+    <string name="sms_warning_message">Ви збираєтеся написати SMS-повідомлення. Надсилання SMS може тарифікуватися оператором, а надісланий текст не можна скасувати.\n\nЦе попередження можна вимкнути лише в Налаштуваннях.</string>
+    <string name="sms_warning_continue">Продовжити</string>
+    <string name="settings_sms_warning_title">Попередження перед написанням SMS</string>
+    <string name="settings_sms_warning_desc">Показувати підтвердження при спробі написати повідомлення</string>
+
+    <!-- Чорний список і мульти-вибір -->
+    <string name="blocklist_title">Чорний список</string>
+    <string name="blocklist_desc">Блокування дзвінків і SMS з окремих номерів</string>
+    <string name="blocklist_empty">Чорний список порожній.</string>
+    <string name="blocklist_add">Додати номер</string>
+    <string name="blocklist_number_hint">Номер телефону</string>
+    <string name="blocklist_block">Додати в чорний список</string>
+    <string name="blocklist_unblock">Прибрати з чорного списку</string>
+    <string name="blocklist_blocked_msg">Заблоковано: %1$s</string>
+    <string name="blocklist_blocked_count">Заблоковано номерів: %1$d</string>
+    <string name="blocklist_none_added">Обрані номери вже в чорному списку.</string>
+    <string name="blocklist_unblocked_msg">Розблоковано: %1$s</string>
+    <string name="blocklist_emergency_error">Екстрені номери не можна блокувати.</string>
+    <string name="blocklist_error_failed">Не вдалося заблокувати номер.</string>
+    <string name="blocklist_role_needed">Зробіть цей додаток основним для дзвінків або SMS для керування чорним списком.</string>
+    <string name="blocklist_block_selected">У чорний список</string>
+    <plurals name="selection_count">
+        <item quantity="one">Обрано: %1$d</item>
+        <item quantity="few">Обрано: %1$d</item>
+        <item quantity="many">Обрано: %1$d</item>
+        <item quantity="other">Обрано: %1$d</item>
+    </plurals>
+    <string name="more_options">Більше дій</string>
+    <string name="action_select_all">Обрати всі</string>
+    <string name="delete_selected">Видалити обрані</string>
+    <string name="archive_selected">До архіву</string>
+    <string name="unarchive_selected">Розархівувати</string>
+    <string name="pin_selected">Закріпити обрані</string>
+    <string name="unpin_selected">Відкріпити обрані</string>
+    <string name="contacts_copy_numbers">Копіювати номери</string>
+    <plurals name="contacts_copied_numbers">
+        <item quantity="one">Скопійовано %1$d номер</item>
+        <item quantity="few">Скопійовано %1$d номери</item>
+        <item quantity="many">Скопійовано %1$d номерів</item>
+        <item quantity="other">Скопійовано %1$d номерів</item>
+    </plurals>
+    <string name="contacts_no_numbers_selected">Обрані контакти не мають номерів.</string>
+    <string name="contact_delete_plural_title">Видалити обрані контакти?</string>
+    <plurals name="contact_delete_plural_message">
+        <item quantity="one">Видалити %1$d обраний контакт із пристрою назавжди?</item>
+        <item quantity="few">Видалити %1$d обрані контакти з пристрою назавжди?</item>
+        <item quantity="many">Видалити %1$d обраних контактів із пристрою назавжди?</item>
+        <item quantity="other">Видалити %1$d обраних контактів із пристрою назавжди?</item>
+    </plurals>
+    <plurals name="contacts_deleted_count">
+        <item quantity="one">Видалено %1$d контакт</item>
+        <item quantity="few">Видалено %1$d контакти</item>
+        <item quantity="many">Видалено %1$d контактів</item>
+        <item quantity="other">Видалено %1$d контактів</item>
+    </plurals>
+    <plurals name="contacts_favorite_added">
+        <item quantity="one">Додано %1$d контакт до обраних</item>
+        <item quantity="few">Додано %1$d контакти до обраних</item>
+        <item quantity="many">Додано %1$d контактів до обраних</item>
+        <item quantity="other">Додано %1$d контактів до обраних</item>
+    </plurals>
+    <plurals name="contacts_favorite_removed">
+        <item quantity="one">Прибрано %1$d контакт з обраних</item>
+        <item quantity="few">Прибрано %1$d контакти з обраних</item>
+        <item quantity="many">Прибрано %1$d контактів з обраних</item>
+        <item quantity="other">Прибрано %1$d контактів з обраних</item>
+    </plurals>
+
+    <!-- Резервне копіювання -->
+    <string name="backup_title">Резервне копіювання</string>
+    <string name="backup_desc">Експорт та відновлення SMS, дзвінків, контактів (.vcf), чорного списку і налаштувань</string>
+    <string name="backup_export_btn">Створити резервну копію (.zip)</string>
+    <string name="backup_restore_btn">Відновити з копії (.zip)</string>
+    <string name="backup_restore_confirm_title">Відновити з копії?</string>
+    <string name="backup_restore_confirm_body">Контакти, дзвінки, SMS, чорний список і налаштування буде імпортовано. Дублікати буде пропущено.</string>
+    <string name="backup_exporting">Створення копії…</string>
+    <string name="backup_restoring">Відновлення даних…</string>
+    <string name="backup_export_done">Копію збережено — Контакти: %1$d, SMS: %2$d, дзвінки: %3$d, у ЧС: %4$d.</string>
+    <string name="backup_restore_done">Відновлено — Контакти: +%1$d, SMS: +%2$d, дзвінки: +%3$d, у ЧС: +%4$d (пропущено дублікатів: %5$d).</string>
+    <string name="backup_sms_role_note">Примітка: для відновлення SMS потрібна роль SMS за замовчуванням.</string>
+    <string name="backup_error">Помилка резервного копіювання: %1$s</string>
+    <string name="backup_error_unknown">Невідома помилка резервного копіювання</string>
+
+    <!-- Кадрування та збільшене фото -->
+    <string name="contact_photo_crop_title">Область фото</string>
+    <string name="contact_photo_crop_done">Готово</string>
+    <string name="contact_photo_crop_reset">Скинути</string>
+    <string name="contact_photo_crop_zoom">Масштаб</string>
+    <string name="contact_photo_crop_hint">Перетягніть і наблизьте потрібну частину</string>
+    <string name="contact_photo_crop_error">Не вдалося відкрити вибране фото.</string>
+    <string name="contact_photo_recrop">Кадрувати</string>
+    <string name="settings_enlarged_photo_title">Збільшене фото контакту</string>
+    <string name="settings_enlarged_photo_desc">Показувати фото контакту приблизно на півекрана під час дзвінка та в картці контакту</string>
+
+    <!-- Кастомізація та оновлення GitHub -->
+    <string name="customization_title">Кастомізація</string>
+    <string name="customization_entry_desc">Теми оформлення, Новий рік, сніг, гірлянда та логотип</string>
+    <string name="customization_active_pack">Активна тема: %1$s</string>
+    <string name="customization_themes_section">Теми та логотип</string>
+    <string name="customization_effects_section">Святкові ефекти</string>
+    <string name="customization_remote_pack_default_desc">Оформлення з GitHub</string>
+    <string name="theme_pack_default_title">Стандартна</string>
+    <string name="theme_pack_default_desc">Класичне оформлення</string>
+    <string name="theme_pack_new_year_title">Новий рік</string>
+    <string name="theme_pack_new_year_desc">Новорічне оформлення</string>
+    <string name="effect_bg_title">Святковий фон</string>
+    <string name="effect_bg_desc">Легке зимове підсвічування тла без навантаження</string>
+    <string name="effect_snow_title">Сніг на екрані</string>
+    <string name="effect_snow_desc">Легкі сніжинки, які не перекривають натискання</string>
+    <string name="effect_garland_title">Гірлянда зверху</string>
+    <string name="effect_garland_desc">Тонка мерехтлива гірлянда вздовж верхнього краю</string>
+    <string name="settings_updates_section">GitHub</string>
+    <string name="github_repo_link_label">Посилання GitHub</string>
+    <string name="github_installed_version">Встановлена версія: v%1$s</string>
+    <string name="github_check_updates_btn">Оновити додаток</string>
+    <string name="github_checking_updates">Перевірка GitHub…</string>
+    <string name="github_resources_sync_btn">Оновити кастомізацію</string>
+    <string name="github_resources_syncing">Оновлення…</string>
+    <string name="github_resources_synced">Завантажено тем із GitHub: %1$d</string>
+    <string name="github_resources_empty">Маніфест перевірено, додаткових тем не знайдено.</string>
+    <string name="github_up_to_date">У вас найновіша версія (v%1$s).</string>
+    <string name="github_update_available">Доступне оновлення: v%1$s</string>
+    <string name="github_update_dialog_title">Оновлення v%1$s</string>
+    <string name="github_update_download_btn">Завантажити й встановити</string>
+    <string name="github_update_install_btn">Встановити APK</string>
+    <string name="github_update_downloading">Завантаження APK (%1$d%%)…</string>
+    <string name="github_update_unknown_sources_needed">Дозвольте встановлення оновлень для цього додатку в налаштуваннях Android і натисніть «Встановити APK» ще раз.</string>
+    <string name="github_update_no_apk">У цьому релізі GitHub немає вкладеного файлу .apk.</string>
+    <string name="github_error_prefix">Помилка GitHub: %1$s</string>
+</resources>
