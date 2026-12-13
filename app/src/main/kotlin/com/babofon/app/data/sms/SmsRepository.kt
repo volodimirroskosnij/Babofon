@@ -65,25 +65,34 @@ class SmsRepository @Inject constructor(
     val threadId: Long,
     val latestMsgId: Long,
     var address: String,
-    var latestBody: String,
     val latestDate: Long,
     val subId: Int,
     var unreadCount: Int,
   )
 
   @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-  fun observeThreads(query: String, showArchived: Boolean): Flow<List<SmsThreadItemUi>> {
+  fun observeThreads(
+    queryFlow: Flow<String>,
+    showArchivedFlow: Flow<Boolean>,
+  ): Flow<List<SmsThreadItemUi>> {
     contactsRepository.ensureObserverStarted()
     blocklistRepository.ensureKeysObserverStarted()
-    return combine(
+    val triggers = combine(
       observeSmsChanges().onStart { emit(Unit) }.debounce(200L),
       smsThreadMetaDao.observeAll(),
       contactsRepository.contactCacheRevision,
       blocklistRepository.blockedSnapshotFlow,
     ) { _, metaList, _, blockedSnapshot ->
       metaList.associateBy { it.threadId } to blockedSnapshot
-    }.mapLatest { (metaByThread, blockedSnapshot) ->
-      loadThreads(metaByThread, blockedSnapshot, query.trim(), showArchived)
+    }
+    return combine(
+      triggers,
+      queryFlow,
+      showArchivedFlow,
+    ) { (metaByThread, blockedSnapshot), query, showArchived ->
+      Triple(metaByThread to blockedSnapshot, query.trim(), showArchived)
+    }.mapLatest { (statePair, query, showArchived) ->
+      loadThreads(statePair.first, statePair.second, query, showArchived)
     }.flowOn(Dispatchers.IO)
   }
 
@@ -309,7 +318,7 @@ class SmsRepository @Inject constructor(
         ),
         "${Telephony.Sms.THREAD_ID} > 0",
         null,
-        "${Telephony.Sms.DATE} DESC",
+        "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC",
       )?.use { cursor ->
         while (cursor.moveToNext()) {
           val threadId = cursor.getLong(1)
@@ -323,7 +332,6 @@ class SmsRepository @Inject constructor(
               threadId = threadId,
               latestMsgId = msgId,
               address = address,
-              latestBody = "",
               latestDate = date,
               subId = subId,
               unreadCount = unreadByThread[threadId] ?: 0,
@@ -422,7 +430,7 @@ class SmsRepository @Inject constructor(
     )
   }
 
-  private fun observeSmsChanges(): Flow<Unit> = callbackFlow {
+  fun observeSmsChanges(): Flow<Unit> = callbackFlow {
     if (!hasReadSmsPermission()) {
       awaitClose {}
       return@callbackFlow

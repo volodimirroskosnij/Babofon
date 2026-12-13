@@ -1,5 +1,6 @@
 package com.babofon.app.feature.settings
 
+import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,12 +33,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,8 +61,16 @@ fun BackupScreen(
   viewModel: BackupViewModel = hiltViewModel(),
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   var pendingRestoreUriString by rememberSaveable { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(uiState.restoreSummary?.localeNeedsRecreate) {
+    if (uiState.restoreSummary?.localeNeedsRecreate == true) {
+      viewModel.consumeLocaleRecreate()
+      (context as? Activity)?.recreate()
+    }
+  }
 
   val createBackupLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -141,7 +152,7 @@ fun BackupScreen(
       Button(
         onClick = {
           val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
-          createBackupLauncher.launch("backup_$stamp.zip")
+          runCatching { createBackupLauncher.launch("backup_$stamp.zip") }
         },
         enabled = !uiState.isBusy,
         modifier = Modifier
@@ -155,7 +166,7 @@ fun BackupScreen(
 
       OutlinedButton(
         onClick = {
-          openBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+          runCatching { openBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }
         },
         enabled = !uiState.isBusy,
         modifier = Modifier

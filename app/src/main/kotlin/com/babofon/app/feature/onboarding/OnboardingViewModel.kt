@@ -1,14 +1,17 @@
 package com.babofon.app.feature.onboarding
 
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.babofon.app.core.permissions.PermissionOverviewState
 import com.babofon.app.core.permissions.PermissionsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,9 +35,23 @@ class OnboardingViewModel @Inject constructor(
     }
   }
 
-  fun dialerRoleIntent() = permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_DIALER)
+  fun prepareDialerRoleIntent(onReady: (Intent) -> Unit) {
+    viewModelScope.launch {
+      val intent = withContext(Dispatchers.Default) {
+        permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_DIALER)
+      }
+      onReady(intent)
+    }
+  }
 
-  fun smsRoleIntent() = permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_SMS)
+  fun prepareSmsRoleIntent(onReady: (Intent) -> Unit) {
+    viewModelScope.launch {
+      val intent = withContext(Dispatchers.Default) {
+        permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_SMS)
+      }
+      onReady(intent)
+    }
+  }
 
   fun appSettingsIntent() = permissionsManager.createAppSettingsIntent()
 }

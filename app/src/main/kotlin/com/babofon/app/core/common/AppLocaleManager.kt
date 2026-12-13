@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
+import android.os.StrictMode
 import com.babofon.app.core.model.AppLanguage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
@@ -29,11 +30,16 @@ class AppLocaleManager @Inject constructor(
 
     fun wrapContext(base: Context): Context {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return base
-      val tag = base.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getString(KEY_LANGUAGE_TAG, null)
-        ?.takeIf { it.isNotBlank() }
-        ?: return base
+      val oldPolicy = StrictMode.allowThreadDiskReads()
+      val tag = try {
+        base.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .getString(KEY_LANGUAGE_TAG, null)
+          ?.takeIf { it.isNotBlank() }
+      } finally {
+        StrictMode.setThreadPolicy(oldPolicy)
+      } ?: return base
       val locale = Locale.forLanguageTag(tag)
+      Locale.setDefault(locale)
       val config = Configuration(base.resources.configuration)
       config.setLocales(LocaleList(locale))
       config.setLayoutDirection(locale)
@@ -84,6 +90,9 @@ class AppLocaleManager @Inject constructor(
         putString(KEY_LANGUAGE_TAG, language.tag)
       }
     }.apply()
+    if (language.tag != null) {
+      Locale.setDefault(Locale.forLanguageTag(language.tag))
+    }
     return true
   }
 }

@@ -25,7 +25,6 @@ data class ActiveCallUi(
   val status: CallStatus,
   val connectTimeMillis: Long = 0L,
   val simSlot: Int? = null,
-  val isConference: Boolean = false,
   val canHold: Boolean = false,
   val canMerge: Boolean = false,
   val availableAccounts: List<PhoneAccountHandle> = emptyList(),
@@ -81,8 +80,12 @@ data class InCallUiState(
 }
 
 object InCallVisibilityPolicy {
-  fun shouldHideRingingCall(callId: Int, isRinging: Boolean, ignoredCallIds: Set<Int>): Boolean =
-    isRinging && ignoredCallIds.contains(callId)
+  fun shouldHideIgnoredCall(
+    callId: Int,
+    isRinging: Boolean,
+    isDisconnectingOrDisconnected: Boolean,
+    ignoredCallIds: Set<Int>,
+  ): Boolean = (isRinging || isDisconnectingOrDisconnected) && ignoredCallIds.contains(callId)
 
   fun nextDismissUiSeq(currentSeq: Long, dismissIfEmpty: Boolean, visibleCallsEmpty: Boolean): Long =
     if (dismissIfEmpty && visibleCallsEmpty) currentSeq + 1L else currentSeq

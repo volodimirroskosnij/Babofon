@@ -75,22 +75,24 @@ class BlocklistRepository @Inject constructor(
   private var observerStarted = false
 
   fun ensureKeysObserverStarted() {
-    if (observerStarted) return
+    if (observerStarted || !canManageBlocklist()) return
     synchronized(this) {
-      if (observerStarted) return
+      if (observerStarted || !canManageBlocklist()) return
       observerStarted = true
       repoScope.launch {
-        if (canManageBlocklist()) {
+        try {
           loadAllBlocked()
-        }
-        observeChanges().collect {
-          if (canManageBlocklist()) {
-            loadAllBlocked()
-          } else {
-            val empty = BlockedNumbersSnapshot()
-            cachedSnapshot = empty
-            _blockedSnapshot.value = empty
+          observeChanges().collect {
+            if (canManageBlocklist()) {
+              loadAllBlocked()
+            } else {
+              val empty = BlockedNumbersSnapshot()
+              cachedSnapshot = empty
+              _blockedSnapshot.value = empty
+            }
           }
+        } finally {
+          observerStarted = false
         }
       }
     }
@@ -100,7 +102,11 @@ class BlocklistRepository @Inject constructor(
     runCatching { BlockedNumberContract.canCurrentUserBlockNumbers(context) }.getOrDefault(false)
 
   suspend fun canManageBlocklistAsync(): Boolean = withContext(Dispatchers.IO) {
-    canManageBlocklist()
+    canManageBlocklist().also { allowed ->
+      if (allowed) {
+        ensureKeysObserverStarted()
+      }
+    }
   }
 
   fun isKeyBlocked(snapshot: BlockedNumbersSnapshot, number: String): Boolean {
@@ -126,10 +132,15 @@ class BlocklistRepository @Inject constructor(
     withContext(Dispatchers.IO) {
       val clean = numbers.filter { it.isNotBlank() }
       if (clean.isEmpty()) return@withContext false to null
+      if (!canManageBlocklist()) return@withContext false to BlockActionResult.RoleRequired
       val blockedNumbers = clean.filter { isBlocked(it) }
       if (blockedNumbers.isNotEmpty()) {
         val allUnblocked = blockedNumbers.all { unblockNumber(it) }
-        false to if (allUnblocked) null else BlockActionResult.RoleRequired
+        false to if (allUnblocked) {
+          null
+        } else {
+          BlockActionResult.Error(context.getString(R.string.blocklist_error_failed))
+        }
       } else {
         true to blockNumbers(clean)
       }
@@ -259,9 +270,36 @@ class BlocklistRepository @Inject constructor(
 
   suspend fun unblockNumber(number: String): Boolean = withContext(Dispatchers.IO) {
     if (!canManageBlocklist() || number.isBlank()) return@withContext false
-    val ok = runCatching { BlockedNumberContract.unblock(context, number) > 0 }.getOrDefault(false)
-    loadAllBlocked()
-    ok
+    val region = normalizer.defaultRegion()
+    val targetKey = normalizeLookupKey(number, region)
+    val directOk = runCatching { BlockedNumberContract.unblock(context, number) > 0 }.getOrDefault(false)
+    val currentItems = loadAllBlocked()
+    if (directOk) return@withContext true
+
+    var deletedByKey = false
+    if (targetKey.isNotEmpty()) {
+      val targetE164 = normalizer.normalizeToE164(number, region)
+      currentItems.filter { item ->
+        val raw = item.originalNumber.ifBlank { item.e164Number }
+        if (normalizeLookupKey(raw, region) != targetKey) {
+          false
+        } else {
+          val candidateE164 = item.e164Number.takeIf { it.startsWith("+") }
+            ?: normalizer.normalizeToE164(raw, region)
+          !targetE164.startsWith("+") || !candidateE164.startsWith("+") ||
+            !normalizer.hasConflictingE164(targetE164, candidateE164)
+        }
+      }.forEach { item ->
+        val removed = runCatching {
+          resolver.delete(ContentUris.withAppendedId(BlockedNumbers.CONTENT_URI, item.id), null, null) > 0
+        }.getOrDefault(false)
+        if (removed) deletedByKey = true
+      }
+      if (deletedByKey) {
+        loadAllBlocked()
+      }
+    }
+    deletedByKey
   }
 
   suspend fun unblockById(id: Long): Boolean = withContext(Dispatchers.IO) {

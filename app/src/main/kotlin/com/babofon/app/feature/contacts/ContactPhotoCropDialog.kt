@@ -158,19 +158,22 @@ fun ContactPhotoCropDialog(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
-  var sourceBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
-  var isLoading by remember(sourceUri) { mutableStateOf(true) }
-  var loadFailed by remember(sourceUri) { mutableStateOf(false) }
+  val uriKey = sourceUri.toString()
+  var sourceBitmap by remember(uriKey) { mutableStateOf<Bitmap?>(null) }
+  var isLoading by remember(uriKey) { mutableStateOf(true) }
+  var loadFailed by remember(uriKey) { mutableStateOf(false) }
+  var saveFailed by remember(uriKey) { mutableStateOf(false) }
   var isSaving by remember { mutableStateOf(false) }
 
-  var userZoom by remember(sourceUri) { mutableStateOf(1f) }
-  var offsetX by remember(sourceUri) { mutableStateOf(0f) }
-  var offsetY by remember(sourceUri) { mutableStateOf(0f) }
-  var measuredCropSizePx by remember(sourceUri) { mutableStateOf(0f) }
+  var userZoom by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableStateOf(1f) }
+  var offsetX by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableStateOf(0f) }
+  var offsetY by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableStateOf(0f) }
+  var measuredCropSizePx by remember(uriKey) { mutableStateOf(0f) }
 
-  LaunchedEffect(sourceUri) {
+  LaunchedEffect(uriKey) {
     isLoading = true
     loadFailed = false
+    saveFailed = false
     sourceBitmap = null
     val decoded = withContext(Dispatchers.IO) {
       decodeBitmapForCropping(context, sourceUri)
@@ -229,6 +232,7 @@ fun ContactPhotoCropDialog(
               val cropStageSize = measuredCropSizePx
               if (cropStageSize <= 0f) return@TextButton
               isSaving = true
+              saveFailed = false
               scope.launch {
                 val croppedUri = withContext(Dispatchers.IO) {
                   val rect = PhotoCropMath.computeSourceCropRect(
@@ -245,7 +249,7 @@ fun ContactPhotoCropDialog(
                 if (croppedUri != null) {
                   onCropped(croppedUri)
                 } else {
-                  loadFailed = true
+                  saveFailed = true
                 }
               }
             },
@@ -278,6 +282,11 @@ fun ContactPhotoCropDialog(
             loadFailed || bitmap == null -> Text(
               text = stringResource(R.string.contact_photo_crop_error),
               color = Color.White.copy(alpha = 0.8f),
+              modifier = Modifier.padding(24.dp),
+            )
+            saveFailed -> Text(
+              text = stringResource(R.string.contact_save_error),
+              color = MaterialTheme.colorScheme.error,
               modifier = Modifier.padding(24.dp),
             )
             else -> {

@@ -40,6 +40,7 @@
     <string name="onboarding_grant_permissions">Надати дозволи</string>
     <string name="onboarding_open_settings">Відкрити налаштування</string>
     <string name="onboarding_permissions_granted">Усі обов\'язкові дозволи надано</string>
+    <string name="onboarding_permissions_partial">Обов\'язкові дозволи надано (додаткові пропущено)</string>
     <string name="onboarding_permissions_missing">Очікуємо надання обов\'язкових дозволів</string>
     <string name="onboarding_roles_title">Ролі за замовчуванням</string>
     <string name="onboarding_roles_note">Оберіть цей додаток для дзвінків і SMS за замовчуванням для прийому дзвінків, чорного списку та SMS.</string>
@@ -202,7 +203,7 @@
     <string name="sms_new_title">Нове повідомлення</string>
     <string name="sms_recipient_hint">Ім\'я або номер телефону</string>
     <string name="sms_start_chat_with">Написати на %1$s</string>
-    <string name="sms_default_role_required">Зробіть цей додаток основним для SMS у Налаштуваннях.</string>
+    <string name="sms_default_role_required">Зробіть цей додаток основним для SMS у Налаштуваннях, щоб зберігати й керувати повідомленнями.</string>
     <string name="sms_send_failed">Не вдалося надіслати повідомлення.</string>
     <string name="sms_reply">Відповісти</string>
     <string name="sms_flash_title">Flash-SMS від %1$s</string>
@@ -306,7 +307,7 @@
 
     <!-- Кастомізація та оновлення GitHub -->
     <string name="customization_title">Кастомізація</string>
-    <string name="customization_entry_desc">Теми оформлення, Новий рік, сніг, гірлянда та логотип</string>
+    <string name="customization_entry_desc">Оформлення, логотип і святкові теми з GitHub</string>
     <string name="customization_active_pack">Активна тема: %1$s</string>
     <string name="customization_themes_section">Теми та логотип</string>
     <string name="customization_effects_section">Святкові ефекти</string>
@@ -331,7 +332,7 @@
     <string name="app_whats_new_title">Що нового у v%1$s</string>
     <string name="whats_new_ok">Зрозуміло</string>
     <string name="github_update_confirm_message">Нова версія v%1$s готова до завантаження й встановлення.</string>
-    <string name="app_whats_new_fallback">• Додано кнопку «Ігнорувати» для дзвінків без скидання\n• Теми винесено на GitHub для окремого оновлення\n• Додано короткий опис змін після оновлень</string>
+    <string name="app_whats_new_fallback">• Виправлено ігнорування вхідних дзвінків і керування сповіщеннями\n• Посилено перевірку оновлень APK і збереження тем після оновлення\n• Покращено стабільність журналу викликів, SMS та інтерфейсу</string>
     <string name="github_update_available">Доступне оновлення: v%1$s</string>
     <string name="github_update_dialog_title">Оновлення v%1$s</string>
     <string name="github_update_download_btn">Завантажити й встановити</string>

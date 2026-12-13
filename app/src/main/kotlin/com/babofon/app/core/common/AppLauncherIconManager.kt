@@ -21,6 +21,7 @@ class AppLauncherIconManager @Inject constructor(
     private const val ALIAS_NEW_YEAR = "com.babofon.app.MainActivityAliasNewYear"
   }
 
+  private val iconLock = Any()
   private val scope = CoroutineScope(
     SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
   )
@@ -31,7 +32,7 @@ class AppLauncherIconManager @Inject constructor(
     }
   }
 
-  fun syncLauncherIcon(useNewYear: Boolean) {
+  fun syncLauncherIcon(useNewYear: Boolean) = synchronized(iconLock) {
     val pm = context.packageManager
     val defaultComponent = ComponentName(context, ALIAS_DEFAULT)
     val newYearComponent = ComponentName(context, ALIAS_NEW_YEAR)

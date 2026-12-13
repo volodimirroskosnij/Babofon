@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -86,6 +85,10 @@ fun SmsThreadScreen(
   onDialNumber: (String) -> Unit,
   onOpenContact: (Long) -> Unit,
   onSaveContact: (String) -> Unit,
+  routeThreadId: Long = -1L,
+  routeAddress: String = "",
+  routeBody: String = "",
+  routeConfirmed: Boolean = false,
   onShowMessage: (String) -> Unit = {},
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
   viewModel: SmsThreadViewModel = hiltViewModel(),
@@ -109,6 +112,11 @@ fun SmsThreadScreen(
   var focusComposerAfterWarning by remember { mutableStateOf(false) }
   val needsComposeWarning = smsComposeWarningEnabled && !warningConfirmedThisVisit
 
+  LaunchedEffect(routeThreadId, routeAddress, routeBody, routeConfirmed) {
+    viewModel.syncRouteArgs(routeThreadId, routeAddress, routeBody)
+    if (routeConfirmed) warningConfirmedThisVisit = true
+  }
+
   LaunchedEffect(focusComposerAfterWarning) {
     if (focusComposerAfterWarning) {
       focusComposerAfterWarning = false
@@ -116,7 +124,7 @@ fun SmsThreadScreen(
     }
   }
 
-  DisposableEffect(lifecycleOwner, uiState.threadId) {
+  DisposableEffect(lifecycleOwner, uiState.threadId, uiState.address) {
     if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
       viewModel.setThreadActive(true)
     }

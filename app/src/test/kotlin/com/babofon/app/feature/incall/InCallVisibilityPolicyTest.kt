@@ -8,12 +8,41 @@ import org.junit.Test
 class InCallVisibilityPolicyTest {
 
   @Test
-  fun shouldHideRingingCall_hidesOnlyIgnoredCallWhileRinging() {
+  fun shouldHideIgnoredCall_hidesWhileRingingAndDuringDisconnect_unhidesOnActive() {
     val ignored = setOf(7)
 
-    assertTrue(InCallVisibilityPolicy.shouldHideRingingCall(callId = 7, isRinging = true, ignoredCallIds = ignored))
-    assertFalse(InCallVisibilityPolicy.shouldHideRingingCall(callId = 7, isRinging = false, ignoredCallIds = ignored))
-    assertFalse(InCallVisibilityPolicy.shouldHideRingingCall(callId = 8, isRinging = true, ignoredCallIds = ignored))
+    assertTrue(
+      InCallVisibilityPolicy.shouldHideIgnoredCall(
+        callId = 7,
+        isRinging = true,
+        isDisconnectingOrDisconnected = false,
+        ignoredCallIds = ignored,
+      ),
+    )
+    assertTrue(
+      InCallVisibilityPolicy.shouldHideIgnoredCall(
+        callId = 7,
+        isRinging = false,
+        isDisconnectingOrDisconnected = true,
+        ignoredCallIds = ignored,
+      ),
+    )
+    assertFalse(
+      InCallVisibilityPolicy.shouldHideIgnoredCall(
+        callId = 7,
+        isRinging = false,
+        isDisconnectingOrDisconnected = false,
+        ignoredCallIds = ignored,
+      ),
+    )
+    assertFalse(
+      InCallVisibilityPolicy.shouldHideIgnoredCall(
+        callId = 8,
+        isRinging = true,
+        isDisconnectingOrDisconnected = true,
+        ignoredCallIds = ignored,
+      ),
+    )
   }
 
   @Test

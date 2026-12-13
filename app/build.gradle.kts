@@ -17,8 +17,8 @@ android {
     applicationId = "com.babofon.app"
     minSdk = 26
     targetSdk = 33
-    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 200
-    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.2.0"
+    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 300
+    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.3.0"
   }
 
   val keystorePropsFile = rootProject.file("keystore.properties")
@@ -118,7 +118,6 @@ dependencies {
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
-  implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.activity.compose)
 
   implementation(libs.androidx.compose.ui)

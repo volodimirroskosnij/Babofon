@@ -45,7 +45,7 @@ fun NewMessageScreen(
   onSelectAddress: (String) -> Unit,
   viewModel: NewMessageViewModel = hiltViewModel(),
 ) {
-  val query by viewModel.query.collectAsStateWithLifecycle()
+  val query = viewModel.query
   val lazyContacts = viewModel.contacts.collectAsLazyPagingItems()
 
   Scaffold(
@@ -132,7 +132,6 @@ fun NewMessageScreen(
           key = lazyContacts.itemKey { it.id },
         ) { index ->
           val contact = lazyContacts[index] ?: return@items
-          if (contact.phoneNumber.isBlank()) return@items
           Row(
             modifier = Modifier
               .fillMaxWidth()

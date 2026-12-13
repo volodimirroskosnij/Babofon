@@ -32,7 +32,6 @@ data class FavoriteContactUi(
   val id: Long,
   val displayName: String,
   val phoneNumber: String,
-  val primaryEmail: String? = null,
   val photoUri: String? = null,
 )
 

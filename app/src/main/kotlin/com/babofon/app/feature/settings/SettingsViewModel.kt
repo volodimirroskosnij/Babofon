@@ -35,7 +35,7 @@ import javax.inject.Inject
 
 @Immutable
 data class SettingsUpdateUiState(
-  val installedVersion: String = "0.1.0",
+  val installedVersion: String = "0.3.0",
   val isCheckingRelease: Boolean = false,
   val isSyncingResources: Boolean = false,
   val isDownloadingApk: Boolean = false,
@@ -228,7 +228,7 @@ class SettingsViewModel @Inject constructor(
               isDownloadingApk = false,
               downloadProgress = 1f,
               readyApkUri = res.apkUri,
-              statusCode = "DOWNLOAD_READY",
+              statusCode = null,
               isError = false,
             )
           }
@@ -247,7 +247,7 @@ class SettingsViewModel @Inject constructor(
   }
 
   fun dismissReleaseDialog() {
-    _updateState.update { it.copy(availableRelease = null) }
+    _updateState.update { it.copy(availableRelease = null, readyApkUri = null, downloadProgress = 0f) }
   }
 
   fun dismissCustomizationUpdateDialog() {
@@ -260,7 +260,21 @@ class SettingsViewModel @Inject constructor(
 
   fun installApkIntent(apkUri: Uri): Intent = gitHubUpdateRepository.createInstallApkIntent(apkUri)
 
-  fun dialerRoleIntent(): Intent = permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_DIALER)
+  fun prepareDialerRoleIntent(onReady: (Intent) -> Unit) {
+    viewModelScope.launch {
+      val intent = withContext(Dispatchers.Default) {
+        permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_DIALER)
+      }
+      onReady(intent)
+    }
+  }
 
-  fun smsRoleIntent(): Intent = permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_SMS)
+  fun prepareSmsRoleIntent(onReady: (Intent) -> Unit) {
+    viewModelScope.launch {
+      val intent = withContext(Dispatchers.Default) {
+        permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_SMS)
+      }
+      onReady(intent)
+    }
+  }
 }

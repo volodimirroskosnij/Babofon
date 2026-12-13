@@ -85,4 +85,11 @@ class BackupViewModel @Inject constructor(
       }
     }
   }
+
+  fun consumeLocaleRecreate() {
+    _uiState.update { state ->
+      val summary = state.restoreSummary ?: return@update state
+      state.copy(restoreSummary = summary.copy(localeNeedsRecreate = false))
+    }
+  }
 }

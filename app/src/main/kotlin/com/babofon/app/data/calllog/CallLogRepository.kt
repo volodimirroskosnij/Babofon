@@ -44,6 +44,7 @@ import javax.inject.Singleton
 private data class CallLogPageKey(
   val offset: Int,
   val limit: Int,
+  val maxRowsToScan: Int? = null,
 )
 
 @Singleton
@@ -190,6 +191,7 @@ private class CallLogPagingSource(
       }
       val offset = params.key?.offset ?: 0
       val limit = params.key?.limit ?: params.loadSize
+      val maxRowsToScan = params.key?.maxRowsToScan
 
       try {
         val contactMatchedNumbers = buildList {
@@ -218,11 +220,21 @@ private class CallLogPagingSource(
         val formatter = BatchTimestampFormatter(System.currentTimeMillis())
         val mapped = ArrayList<CallLogItemUi>(limit)
         var cursorOffset = offset
-        val batchLimit = maxOf(limit, 40)
+        var scannedTotal = 0
         var exhausted = false
         var guardIterations = 0
 
-        while (mapped.size < limit && !exhausted && guardIterations < 25) {
+        while (mapped.size < limit && !exhausted && guardIterations < 40) {
+          if (maxRowsToScan != null && scannedTotal >= maxRowsToScan) break
+          val remainingBudget = maxRowsToScan?.let { it - scannedTotal } ?: Int.MAX_VALUE
+          val batchLimit = if (maxRowsToScan != null) {
+            minOf(maxOf(limit, 40), remainingBudget)
+          } else if (mapped.isEmpty() && guardIterations > 0) {
+            100
+          } else {
+            maxOf(limit, 40)
+          }
+          if (batchLimit <= 0) break
           guardIterations++
           val rawRecords = mutableListOf<RawCallRecord>()
           resolver.queryPagedCompat(
@@ -251,6 +263,7 @@ private class CallLogPagingSource(
           }
 
           cursorOffset += rawRecords.size
+          scannedTotal += rawRecords.size
           if (rawRecords.size < batchLimit) {
             exhausted = true
           }
@@ -318,12 +331,17 @@ private class CallLogPagingSource(
           }
         }
 
-        val nextKey = if (exhausted) null else CallLogPageKey(cursorOffset, params.loadSize)
+        val nextKey = if (exhausted || maxRowsToScan != null || (mapped.isEmpty() && guardIterations >= 40)) {
+          null
+        } else {
+          CallLogPageKey(cursorOffset, params.loadSize)
+        }
         val prevKey = if (offset <= 0) {
           null
         } else {
           val prevOffset = maxOf(0, offset - params.loadSize)
-          CallLogPageKey(prevOffset, offset - prevOffset)
+          val prevSpan = offset - prevOffset
+          CallLogPageKey(prevOffset, prevSpan, maxRowsToScan = prevSpan)
         }
         LoadResult.Page(data = mapped, prevKey = prevKey, nextKey = nextKey)
       } catch (e: Exception) {
@@ -335,11 +353,12 @@ private class CallLogPagingSource(
     val anchor = state.anchorPosition ?: return null
     val page = state.closestPageToPosition(anchor) ?: return null
     val startOffset = when {
-      page.prevKey != null -> page.prevKey!!.offset + page.prevKey!!.limit
+      page.prevKey != null -> page.prevKey!!.offset + (page.prevKey!!.maxRowsToScan ?: page.prevKey!!.limit)
       page.nextKey != null -> maxOf(0, page.nextKey!!.offset - state.config.pageSize)
       else -> 0
     }
-    return CallLogPageKey(maxOf(0, startOffset - state.config.initialLoadSize / 2), state.config.initialLoadSize)
+    val adjusted = maxOf(0, startOffset - state.config.initialLoadSize / 2)
+    return if (adjusted == 0) null else CallLogPageKey(adjusted, state.config.initialLoadSize)
   }
 
   private fun buildSelection(
@@ -382,6 +401,10 @@ private class CallLogPagingSource(
       if (digitsOnly.isNotEmpty()) {
         matchOrParts += "${CallLog.Calls.NUMBER} LIKE ? ESCAPE '\\'"
         args += "%${escapeSqlLike(digitsOnly)}%"
+        if (digitsOnly.length >= 9) {
+          matchOrParts += "${CallLog.Calls.NUMBER} LIKE ? ESCAPE '\\'"
+          args += "%${escapeSqlLike(digitsOnly.takeLast(9))}"
+        }
       }
 
       val contactKeys = contactMatchedNumbers

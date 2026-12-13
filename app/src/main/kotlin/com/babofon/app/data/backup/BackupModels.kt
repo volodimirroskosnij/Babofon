@@ -60,4 +60,5 @@ data class BackupRestoreSummary(
   val callsAdded: Int,
   val blockedAdded: Int,
   val duplicatesSkipped: Int,
+  val localeNeedsRecreate: Boolean = false,
 )

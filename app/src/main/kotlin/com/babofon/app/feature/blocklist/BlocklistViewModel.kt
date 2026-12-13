@@ -25,6 +25,7 @@ import javax.inject.Inject
 
 @Immutable
 data class BlocklistUiState(
+  val isChecking: Boolean = true,
   val canManage: Boolean = false,
   val items: List<BlockedNumberItem> = emptyList(),
 )
@@ -35,19 +36,19 @@ class BlocklistViewModel @Inject constructor(
   private val permissionsManager: PermissionsManager,
 ) : ViewModel() {
 
-  private val _canManage = MutableStateFlow(false)
+  private val _canManage = MutableStateFlow<Boolean?>(null)
   private val _events = MutableSharedFlow<BlockActionResult>(extraBufferCapacity = 4)
   val events: SharedFlow<BlockActionResult> = _events.asSharedFlow()
 
   @OptIn(ExperimentalCoroutinesApi::class)
   val uiState: StateFlow<BlocklistUiState> = _canManage
     .flatMapLatest { canManage ->
-      if (canManage) {
-        blocklistRepository.observeBlockedNumbers().map { items ->
-          BlocklistUiState(canManage = true, items = items)
+      when (canManage) {
+        null -> flowOf(BlocklistUiState(isChecking = true, canManage = false, items = emptyList()))
+        true -> blocklistRepository.observeBlockedNumbers().map { items ->
+          BlocklistUiState(isChecking = false, canManage = true, items = items)
         }
-      } else {
-        flowOf(BlocklistUiState(canManage = false, items = emptyList()))
+        false -> flowOf(BlocklistUiState(isChecking = false, canManage = false, items = emptyList()))
       }
     }
     .stateIn(

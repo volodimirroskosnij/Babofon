@@ -149,8 +149,10 @@ fun FestiveAmbientOverlay(
   }
 
   var elapsedSec by remember { mutableStateOf(0f) }
-  LaunchedEffect(isStarted, snowEnabled, garlandEnabled) {
-    if (!isStarted) return@LaunchedEffect
+  val needsAnimation = isStarted &&
+    ((snowEnabled && snowColor != Color.Transparent) || (garlandEnabled && !compactMode))
+  LaunchedEffect(needsAnimation) {
+    if (!needsAnimation) return@LaunchedEffect
     var lastNanos = 0L
     while (true) {
       withFrameNanos { frameNanos ->

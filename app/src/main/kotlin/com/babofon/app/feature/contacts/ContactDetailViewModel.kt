@@ -42,12 +42,12 @@ class ContactDetailViewModel @Inject constructor(
 
   private val _uiState = MutableStateFlow(ContactDetailUiState())
   val uiState: StateFlow<ContactDetailUiState> = _uiState.asStateFlow()
-  val enlargedContactPhoto: StateFlow<Boolean> = appPreferences.settingsFlow
-    .map { it.enlargedContactPhoto }
+  val enlargedContactPhoto: StateFlow<Boolean?> = appPreferences.settingsFlow
+    .map<_, Boolean?> { it.enlargedContactPhoto }
     .stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5_000),
-      initialValue = false,
+      initialValue = null,
     )
   val isBlocked: StateFlow<Boolean> = combine(
     _uiState,

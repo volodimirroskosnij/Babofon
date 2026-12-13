@@ -103,11 +103,7 @@ fun BabofonTheme(
   )
   val colorScheme = if (darkTheme) resolvedPack.darkScheme else resolvedPack.lightScheme
   val brandState = BabofonBrandState(
-    themePackId = resolvedPack.id,
     useNewYearLogo = resolvedPack.usesNewYearLogo,
-    festiveBackground = festiveBackgroundEnabled,
-    snowfall = snowfallEnabled,
-    garland = garlandEnabled,
   )
 
   val view = LocalView.current

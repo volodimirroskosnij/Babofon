@@ -11,17 +11,19 @@ const val DEFAULT_GITHUB_URL = "https://github.com/$DEFAULT_GITHUB_REPO"
 data class GitHubReleaseInfo(
   val tagName: String,
   val versionName: String,
-  val releaseName: String,
   val changelog: String,
-  val htmlUrl: String,
   val apkDownloadUrl: String?,
   val apkSizeBytes: Long,
   val sha256DownloadUrl: String?,
+  val apkAssetName: String? = null,
 )
 
 object GitHubUpdateCodec {
 
   private val REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+  private fun JSONObject.optCleanString(key: String): String =
+    if (isNull(key)) "" else optString(key).trim()
 
   fun isValidRepoSlug(repo: String): Boolean {
     val clean = repo.trim()
@@ -43,44 +45,50 @@ object GitHubUpdateCodec {
 
   fun parseLatestRelease(jsonRaw: String): GitHubReleaseInfo? = runCatching {
     val root = JSONObject(jsonRaw)
-    val tag = root.optString("tag_name").trim()
+    val tag = root.optCleanString("tag_name")
     if (tag.isEmpty()) return@runCatching null
     val version = normalizeVersion(tag)
-    val name = root.optString("name").trim().ifBlank { tag }
-    val body = root.optString("body").trim()
-    val htmlUrl = root.optString("html_url").trim()
+    val body = root.optCleanString("body")
 
     val assets = root.optJSONArray("assets")
     var apkUrl: String? = null
+    var apkAssetName: String? = null
     var apkSize = 0L
-    var shaUrl: String? = null
+    val shaCandidates = ArrayList<Pair<String, String>>()
     if (assets != null) {
       for (i in 0 until assets.length()) {
         val asset = assets.optJSONObject(i) ?: continue
-        val assetName = asset.optString("name").trim()
-        val downloadUrl = asset.optString("browser_download_url").trim()
+        val assetName = asset.optCleanString("name")
+        val downloadUrl = asset.optCleanString("browser_download_url")
         if (!isAllowedGitHubUrl(downloadUrl)) continue
         if (assetName.endsWith(".apk", ignoreCase = true) && apkUrl == null) {
           apkUrl = downloadUrl
+          apkAssetName = assetName
           apkSize = asset.optLong("size", 0L).coerceAtLeast(0L)
         } else if (
-          (assetName.endsWith(".sha256", ignoreCase = true) || assetName.equals("sha256sums.txt", ignoreCase = true)) &&
-          shaUrl == null
+          assetName.endsWith(".sha256", ignoreCase = true) ||
+          assetName.equals("sha256sums.txt", ignoreCase = true)
         ) {
-          shaUrl = downloadUrl
+          shaCandidates.add(assetName to downloadUrl)
         }
       }
+    }
+    val shaUrl = if (apkAssetName != null) {
+      shaCandidates.firstOrNull { (name, _) ->
+        name.equals("$apkAssetName.sha256", ignoreCase = true) || name.contains(apkAssetName, ignoreCase = true)
+      }?.second ?: shaCandidates.firstOrNull()?.second
+    } else {
+      shaCandidates.firstOrNull()?.second
     }
 
     GitHubReleaseInfo(
       tagName = tag,
       versionName = version,
-      releaseName = name,
       changelog = body,
-      htmlUrl = htmlUrl,
       apkDownloadUrl = apkUrl,
       apkSizeBytes = apkSize,
       sha256DownloadUrl = shaUrl,
+      apkAssetName = apkAssetName,
     )
   }.getOrNull()
 

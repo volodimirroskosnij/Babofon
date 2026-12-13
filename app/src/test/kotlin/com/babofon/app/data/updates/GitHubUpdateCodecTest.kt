@@ -60,6 +60,40 @@ class GitHubUpdateCodecTest {
   }
 
   @Test
+  fun parseLatestRelease_handlesJsonNullBodyAndMatchesApkShaAsset() {
+    val json = """
+      {
+        "tag_name": "v0.3.0",
+        "body": null,
+        "assets": [
+          {
+            "name": "other.apk.sha256",
+            "size": 90,
+            "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.3.0/other.apk.sha256"
+          },
+          {
+            "name": "babofon-v0.3.0.apk",
+            "size": 2400000,
+            "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.3.0/babofon-v0.3.0.apk"
+          },
+          {
+            "name": "babofon-v0.3.0.apk.sha256",
+            "size": 85,
+            "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.3.0/babofon-v0.3.0.apk.sha256"
+          }
+        ]
+      }
+    """.trimIndent()
+    val parsed = GitHubUpdateCodec.parseLatestRelease(json)
+    assertNotNull(parsed)
+    assertEquals("", parsed!!.changelog)
+    assertEquals(
+      "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.3.0/babofon-v0.3.0.apk.sha256",
+      parsed.sha256DownloadUrl,
+    )
+  }
+
+  @Test
   fun versionComparison_handlesPrefixesAndPatchNumbers() {
     assertTrue(GitHubUpdateCodec.isNewerVersion("v0.2.0", "0.1.0"))
     assertTrue(GitHubUpdateCodec.isNewerVersion("1.0.0", "0.9.9"))

@@ -50,10 +50,10 @@ class SmsNotificationActionReceiver : BroadcastReceiver() {
 
         goAsyncIO {
           val res = smsSender.sendSms(address, replyText, subId.takeIf { it >= 0 })
-          if (res is SmsSendResult.Sent) {
-            if (threadId > 0L) smsRepository.markThreadRead(threadId)
-            notificationManager.cancelById(notifId)
+          if (res is SmsSendResult.Sent && threadId > 0L) {
+            smsRepository.markThreadRead(threadId)
           }
+          notificationManager.cancelById(notifId)
         }
       }
     }

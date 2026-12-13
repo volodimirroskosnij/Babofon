@@ -9,6 +9,7 @@ import com.babofon.app.core.telecom.SimSlotInfo
 import com.babofon.app.data.updates.GitHubUpdateRepository
 import com.babofon.app.feature.incall.CallController
 import com.babofon.app.feature.incall.InCallUiState
+import com.babofon.app.ui.theme.BuiltinThemeIds
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -83,7 +85,23 @@ class MainAppViewModel @Inject constructor(
     callController.openInCallScreen()
   }
 
-  fun checkAppUpdateChangelog(startAtOnboarding: Boolean, fallbackSummary: String) {
+  private var pendingSeenVersion: String? = null
+  private var autoSyncedMissingTheme = false
+
+  init {
+    viewModelScope.launch {
+      gitHubUpdateRepository.remoteThemeCacheLoaded.first { it }
+      if (autoSyncedMissingTheme) return@launch
+      val settings = appPreferences.settingsFlow.first()
+      val packs = gitHubUpdateRepository.remoteThemePacks.value
+      if (settings.themePackId != BuiltinThemeIds.DEFAULT && packs.none { it.id == settings.themePackId }) {
+        autoSyncedMissingTheme = true
+        gitHubUpdateRepository.fetchAndCacheThemePacks()
+      }
+    }
+  }
+
+  fun checkAppUpdateChangelog(fallbackSummary: String) {
     viewModelScope.launch {
       val currentVersion = gitHubUpdateRepository.installedVersionName()
       val tracking = appPreferences.readVersionTracking()
@@ -91,7 +109,7 @@ class MainAppViewModel @Inject constructor(
 
       val upgraded = tracking.lastSeenVersion.isNotEmpty() ||
         tracking.hasPriorSettings ||
-        !startAtOnboarding
+        gitHubUpdateRepository.isUpdatedOverExistingInstall()
       if (!upgraded) {
         appPreferences.markAppVersionSeen(currentVersion)
         return@launch
@@ -105,12 +123,17 @@ class MainAppViewModel @Inject constructor(
       } else {
         fallbackSummary
       }
-      appPreferences.markAppVersionSeen(currentVersion)
+      pendingSeenVersion = currentVersion
       _whatsNew.value = AppWhatsNewUi(versionName = currentVersion, summary = summary)
     }
   }
 
   fun dismissWhatsNew() {
     _whatsNew.value = null
+    val ver = pendingSeenVersion ?: gitHubUpdateRepository.installedVersionName()
+    pendingSeenVersion = null
+    viewModelScope.launch {
+      appPreferences.markAppVersionSeen(ver)
+    }
   }
 }

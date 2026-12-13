@@ -11,7 +11,6 @@ class BackupJsonCodecTest {
     val settingsJson = """
       {
         "themeMode": "SYSTEM",
-        "dynamicColor": true,
         "defaultSim": "ASK",
         "preferredAccountName": null,
         "preferredAccountType": null,

@@ -40,6 +40,7 @@
     <string name="onboarding_grant_permissions">Grant Permissions</string>
     <string name="onboarding_open_settings">Open App Settings</string>
     <string name="onboarding_permissions_granted">All required runtime permissions granted</string>
+    <string name="onboarding_permissions_partial">Required permissions granted (optional permissions skipped)</string>
     <string name="onboarding_permissions_missing">Waiting for required permissions</string>
     <string name="onboarding_roles_title">Default App Roles</string>
     <string name="onboarding_roles_note">Set this app as Default Phone and Default SMS App to handle incoming calls, blocklists, and SMS.</string>
@@ -292,7 +293,7 @@
 
     <!-- Customization & GitHub Updates -->
     <string name="customization_title">Customization</string>
-    <string name="customization_entry_desc">Themes, New Year effects, snowfall, garlands, and logo</string>
+    <string name="customization_entry_desc">App theme, logo, and GitHub festive effects</string>
     <string name="customization_active_pack">Active theme: %1$s</string>
     <string name="customization_themes_section">Themes &amp; Logo</string>
     <string name="customization_effects_section">Holiday Effects</string>
@@ -300,7 +301,7 @@
     <string name="theme_pack_default_title">Standard</string>
     <string name="theme_pack_default_desc">Classic look</string>
     <string name="effect_bg_title">Festive background glow</string>
-    <string name="effect_bg_desc">Soft winter light accent behind screens and call screen</string>
+    <string name="effect_bg_desc">Soft winter background glow without performance impact</string>
     <string name="effect_snow_title">Falling snow</string>
     <string name="effect_snow_desc">Lightweight non-blocking snowflakes across the screen</string>
     <string name="effect_garland_title">Top garland</string>
@@ -317,7 +318,7 @@
     <string name="app_whats_new_title">What\'s new in v%1$s</string>
     <string name="whats_new_ok">Got it</string>
     <string name="github_update_confirm_message">Version v%1$s is ready to download and install.</string>
-    <string name="app_whats_new_fallback">• Added Ignore button for incoming calls without rejecting\n• Moved extra themes to GitHub\n• Added short changelog popups after updates</string>
+    <string name="app_whats_new_fallback">• Fixed incoming call Ignore and dual-call notification handling\n• Added safer APK/theme updates and direct upgrade preservation\n• Fixed call log paging, SMS sending, and UI stability</string>
     <string name="github_update_available">Update available: v%1$s</string>
     <string name="github_update_dialog_title">Update v%1$s</string>
     <string name="github_update_download_btn">Download &amp; Install</string>

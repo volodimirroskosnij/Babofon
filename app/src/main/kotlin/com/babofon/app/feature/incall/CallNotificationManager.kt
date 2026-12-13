@@ -150,7 +150,7 @@ class CallNotificationManager @Inject constructor(
     )
   }
 
-  private fun actionPendingIntent(action: String, requestCode: Int, callId: Int = -1): PendingIntent {
+  private fun actionPendingIntent(action: String, requestCode: Int, callId: Int): PendingIntent {
     val intent = Intent(context, CallActionReceiver::class.java).apply {
       this.action = action
       if (callId > 0) {

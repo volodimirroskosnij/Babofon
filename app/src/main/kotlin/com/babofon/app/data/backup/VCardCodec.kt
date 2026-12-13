@@ -289,7 +289,11 @@ object VCardCodec {
       val ch = input[i]
       if (ch == '=' && i + 2 < input.length) {
         val hex = input.substring(i + 1, i + 3)
-        val byteVal = hex.toIntOrNull(16)
+        val byteVal = if (hex.all { it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }) {
+          hex.toIntOrNull(16)
+        } else {
+          null
+        }
         if (byteVal != null) {
           if (literalBuf.isNotEmpty()) {
             out.write(literalBuf.toString().toByteArray(charset))

@@ -105,13 +105,10 @@ fun ContactsScreen(
         numberCount == 0 || result == null ->
           onShowMessage(context.getString(R.string.contacts_no_numbers_selected))
         result is BlockActionResult.Success -> {
-          val msg = when {
-            numberCount == 1 && result.count > 0 ->
-              context.getString(R.string.blocklist_blocked_count, result.count)
-            result.count > 0 ->
-              context.getString(R.string.blocklist_blocked_count, result.count)
-            else ->
-              context.getString(R.string.blocklist_none_added)
+          val msg = if (result.count > 0) {
+            context.getString(R.string.blocklist_blocked_count, result.count)
+          } else {
+            context.getString(R.string.blocklist_none_added)
           }
           onShowMessage(msg)
         }
@@ -264,10 +261,12 @@ fun ContactsScreen(
           FavoritesStrip(
             favorites = favorites,
             onFavoriteCall = { fav ->
-              if (fav.phoneNumber.isNotBlank()) {
-                onCallNumber(fav.phoneNumber)
-              } else {
-                onContactClick(fav.id)
+              if (!isSelectionMode) {
+                if (fav.phoneNumber.isNotBlank()) {
+                  onCallNumber(fav.phoneNumber)
+                } else {
+                  onContactClick(fav.id)
+                }
               }
             },
           )

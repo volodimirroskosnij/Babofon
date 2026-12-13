@@ -25,12 +25,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,7 @@ fun OnboardingScreen(
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
-  var hasAttemptedGrant by remember { mutableStateOf(false) }
+  var hasAttemptedGrant by rememberSaveable { mutableStateOf(false) }
 
   val permissionsLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -144,7 +143,7 @@ fun OnboardingScreen(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      StatusBanner(allGranted = state.allRuntimeGranted)
+      StatusBanner(coreGranted = state.coreGranted, allGranted = state.allRuntimeGranted)
 
       PermissionItemCard(
         title = stringResource(R.string.perm_contacts_title),
@@ -210,14 +209,14 @@ fun OnboardingScreen(
         title = stringResource(R.string.onboarding_role_dialer),
         active = state.isDefaultDialer,
         onRequest = {
-          runCatching { roleOrSettingsLauncher.launch(viewModel.dialerRoleIntent()) }
+          viewModel.prepareDialerRoleIntent { runCatching { roleOrSettingsLauncher.launch(it) } }
         },
       )
       RoleRowCard(
         title = stringResource(R.string.onboarding_role_sms),
         active = state.isDefaultSms,
         onRequest = {
-          runCatching { roleOrSettingsLauncher.launch(viewModel.smsRoleIntent()) }
+          viewModel.prepareSmsRoleIntent { runCatching { roleOrSettingsLauncher.launch(it) } }
         },
       )
     }
@@ -225,16 +224,21 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun StatusBanner(allGranted: Boolean) {
-  val containerColor = if (allGranted) {
-    MaterialTheme.colorScheme.primaryContainer
-  } else {
-    MaterialTheme.colorScheme.errorContainer
+private fun StatusBanner(coreGranted: Boolean, allGranted: Boolean) {
+  val containerColor = when {
+    allGranted -> MaterialTheme.colorScheme.primaryContainer
+    coreGranted -> MaterialTheme.colorScheme.secondaryContainer
+    else -> MaterialTheme.colorScheme.errorContainer
   }
-  val contentColor = if (allGranted) {
-    MaterialTheme.colorScheme.onPrimaryContainer
-  } else {
-    MaterialTheme.colorScheme.onErrorContainer
+  val contentColor = when {
+    allGranted -> MaterialTheme.colorScheme.onPrimaryContainer
+    coreGranted -> MaterialTheme.colorScheme.onSecondaryContainer
+    else -> MaterialTheme.colorScheme.onErrorContainer
+  }
+  val labelRes = when {
+    allGranted -> R.string.onboarding_permissions_granted
+    coreGranted -> R.string.onboarding_permissions_partial
+    else -> R.string.onboarding_permissions_missing
   }
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -247,16 +251,12 @@ private fun StatusBanner(allGranted: Boolean) {
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Icon(
-        painter = painterResource(if (allGranted) R.drawable.ic_check_circle else R.drawable.ic_warning),
-        contentDescription = stringResource(
-          if (allGranted) R.string.onboarding_permissions_granted else R.string.onboarding_permissions_missing,
-        ),
+        painter = painterResource(if (coreGranted) R.drawable.ic_check_circle else R.drawable.ic_warning),
+        contentDescription = stringResource(labelRes),
         tint = contentColor,
       )
       Text(
-        text = stringResource(
-          if (allGranted) R.string.onboarding_permissions_granted else R.string.onboarding_permissions_missing,
-        ),
+        text = stringResource(labelRes),
         style = MaterialTheme.typography.labelLarge,
         color = contentColor,
       )
@@ -294,7 +294,7 @@ private fun PermissionItemCard(
       Icon(
         painter = painterResource(if (granted) R.drawable.ic_check_circle else R.drawable.ic_warning),
         contentDescription = stringResource(
-          if (granted) R.string.onboarding_role_active else R.string.onboarding_permissions_missing,
+          if (granted) R.string.onboarding_permissions_granted else R.string.onboarding_permissions_missing,
         ),
         tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(22.dp),
@@ -320,7 +320,7 @@ private fun RoleRowCard(
         .fillMaxWidth()
         .clip(RoundedCornerShape(16.dp))
         .clickable(onClick = onRequest)
-        .padding(horizontal = 14.dp, vertical = 10.dp),
+        .padding(horizontal = 14.dp, vertical = 14.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -328,21 +328,25 @@ private fun RoleRowCard(
       if (active) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Text(
             text = stringResource(R.string.onboarding_role_active),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
           )
-          TextButton(onClick = onRequest) {
-            Text(stringResource(R.string.onboarding_role_switch))
-          }
+          Text(
+            text = stringResource(R.string.onboarding_role_switch),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+          )
         }
       } else {
-        TextButton(onClick = onRequest) {
-          Text(stringResource(R.string.onboarding_role_set))
-        }
+        Text(
+          text = stringResource(R.string.onboarding_role_set),
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
       }
     }
   }

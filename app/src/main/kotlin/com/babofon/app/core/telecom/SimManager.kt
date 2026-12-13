@@ -127,20 +127,24 @@ class SimManager @Inject constructor(
     }
   }
 
+  @Volatile
+  private var listenerScheduled = false
+
   @SuppressLint("MissingPermission")
   private fun ensureSubscriptionListenerRegistered() {
-    if (listenerRegistered) return
+    if (listenerRegistered || listenerScheduled) return
     val hasPerm = ContextCompat.checkSelfPermission(
       context,
       Manifest.permission.READ_PHONE_STATE,
     ) == PackageManager.PERMISSION_GRANTED
     if (!hasPerm) return
     synchronized(listenerLock) {
-      if (listenerRegistered) return
+      if (listenerRegistered || listenerScheduled) return
       val sm = subscriptionManager ?: return
-      listenerRegistered = true
-      Handler(Looper.getMainLooper()).post {
+      listenerScheduled = true
+      val registerBlock = Runnable {
         synchronized(listenerLock) {
+          if (listenerRegistered) return@Runnable
           val listener = subscriptionsListener ?: createSubscriptionsListener().also { subscriptionsListener = it }
           runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -149,10 +153,17 @@ class SimManager @Inject constructor(
               @Suppress("DEPRECATION")
               sm.addOnSubscriptionsChangedListener(listener)
             }
+          }.onSuccess {
+            listenerRegistered = true
           }.onFailure {
-            listenerRegistered = false
+            listenerScheduled = false
           }
         }
+      }
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        registerBlock.run()
+      } else {
+        Handler(Looper.getMainLooper()).post(registerBlock)
       }
     }
   }

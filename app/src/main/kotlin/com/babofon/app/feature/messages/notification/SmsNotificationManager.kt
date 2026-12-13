@@ -28,6 +28,7 @@ class SmsNotificationManager @Inject constructor(
     const val CHANNEL_SMS = "sms_incoming_v1"
     const val EXTRA_OPEN_THREAD_ID = "extra_open_sms_thread_id"
     const val EXTRA_OPEN_ADDRESS = "extra_open_sms_address"
+    const val EXTRA_OPEN_MESSAGES_TAB = "extra_open_messages_tab"
     const val KEY_DIRECT_REPLY = "key_sms_direct_reply"
     private const val GROUP_SMS = "babofon_sms_incoming_group"
     private const val GROUP_SUMMARY_ID = 4998
@@ -46,6 +47,8 @@ class SmsNotificationManager @Inject constructor(
 
   @Volatile
   private var activeThreadId: Long = -1L
+  @Volatile
+  private var activeAddressKey: String = ""
 
   private val historyLock = Any()
   private val messageHistory = object : LinkedHashMap<Int, MutableList<Pair<Long, String>>>(64, 0.75f, true) {
@@ -62,12 +65,28 @@ class SmsNotificationManager @Inject constructor(
       size > MAX_TRACKED_THREADS
   }
 
-  fun setThreadActive(threadId: Long, active: Boolean) {
-    if (active && threadId > 0L) {
-      activeThreadId = threadId
-    } else if (!active && (threadId <= 0L || activeThreadId == threadId)) {
-      activeThreadId = -1L
+  fun setThreadActive(threadId: Long, address: String = "", active: Boolean) {
+    val key = normalizeAddressKey(address)
+    if (active) {
+      activeThreadId = if (threadId > 0L) threadId else -1L
+      activeAddressKey = key
+    } else {
+      if (threadId > 0L && activeThreadId == threadId) {
+        activeThreadId = -1L
+        if (key.isEmpty() || activeAddressKey == key) {
+          activeAddressKey = ""
+        }
+      } else if (threadId <= 0L && key.isNotEmpty() && activeAddressKey == key) {
+        activeAddressKey = ""
+      }
     }
+  }
+
+  private fun normalizeAddressKey(address: String): String {
+    val trimmed = address.trim()
+    if (trimmed.isEmpty()) return ""
+    val digits = trimmed.filter { it.isDigit() }
+    return if (digits.length >= 9) digits.takeLast(9) else trimmed.lowercase()
   }
 
   fun ensureChannel() {
@@ -82,7 +101,9 @@ class SmsNotificationManager @Inject constructor(
 
   @SuppressLint("MissingPermission")
   suspend fun showIncomingSms(threadId: Long, address: String, body: String, subId: Int) {
+    val incomingKey = normalizeAddressKey(address)
     if (threadId > 0L && threadId == activeThreadId) return
+    if (incomingKey.isNotEmpty() && incomingKey == activeAddressKey) return
     ensureChannel()
     val nm = manager ?: return
 
@@ -222,6 +243,7 @@ class SmsNotificationManager @Inject constructor(
     val openMessagesIntent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       action = Intent.ACTION_SENDTO
+      putExtra(EXTRA_OPEN_MESSAGES_TAB, true)
     }
     val summaryPending = PendingIntent.getActivity(
       context,
@@ -264,6 +286,7 @@ class SmsNotificationManager @Inject constructor(
     val openMessagesIntent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       action = Intent.ACTION_SENDTO
+      putExtra(EXTRA_OPEN_MESSAGES_TAB, true)
     }
     val openPending = PendingIntent.getActivity(
       context,

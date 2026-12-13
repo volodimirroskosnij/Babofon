@@ -14,7 +14,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,8 +77,10 @@ import com.babofon.app.ui.theme.BabofonBrandLogo
 import com.babofon.app.ui.theme.BabofonTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -318,9 +319,6 @@ private fun InCallScreen(
 
   LaunchedEffect(primary?.callId) {
     dtmfPreview = ""
-    if (primary?.status == CallStatus.RINGING) {
-      showKeypad = false
-    }
   }
 
   LaunchedEffect(primary?.status) {
@@ -453,7 +451,7 @@ private fun InCallScreen(
       }
 
       when {
-        primary.status == CallStatus.SELECT_PHONE_ACCOUNT && primary.availableAccounts.isNotEmpty() -> {
+        primary.status == CallStatus.SELECT_PHONE_ACCOUNT -> {
           val context = LocalContext.current
           val telecom = remember { context.getSystemService(TelecomManager::class.java) }
           Column(
@@ -471,6 +469,22 @@ private fun InCallScreen(
               ) {
                 Text(label)
               }
+            }
+            Spacer(Modifier.height(4.dp))
+            Button(
+              onClick = onHangup,
+              shape = CircleShape,
+              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+              modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .height(56.dp)
+                .width(112.dp),
+            ) {
+              Icon(
+                painter = painterResource(R.drawable.ic_call_end),
+                contentDescription = stringResource(R.string.call_action_hangup),
+                modifier = Modifier.size(24.dp),
+              )
             }
           }
         }
@@ -534,8 +548,13 @@ private fun InCallScreen(
                   dtmfJob?.cancel()
                   dtmfJob = scope.launch {
                     onDtmfDigit(digit)
-                    delay(120L)
-                    onStopDtmf()
+                    try {
+                      delay(120L)
+                    } finally {
+                      withContext(NonCancellable) {
+                        onStopDtmf()
+                      }
+                    }
                   }
                 },
               )

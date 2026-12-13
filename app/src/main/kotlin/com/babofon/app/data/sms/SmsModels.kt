@@ -62,7 +62,6 @@ data class SmsMessageUi(
 data class SmsLengthInfo(
   val segments: Int,
   val usedInCurrentSegment: Int,
-  val remainingInCurrentSegment: Int,
   val isUnicode: Boolean,
   val segmentCapacity: Int = if (isUnicode) 70 else 160,
 )

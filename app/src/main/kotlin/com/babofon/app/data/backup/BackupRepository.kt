@@ -173,6 +173,7 @@ class BackupRepository @Inject constructor(
     var smsAdded = 0
     var callsAdded = 0
     var blockedAdded = 0
+    var localeNeedsRecreate = false
 
     // 1. Settings
     val settingsPayload = entries["settings.json"]?.let { runCatching { BackupJsonCodec.decodeSettings(it) }.getOrNull() }
@@ -190,7 +191,9 @@ class BackupRepository @Inject constructor(
       }
       settingsPayload.appLanguage?.let { langName ->
         runCatching { AppLanguage.valueOf(langName) }.getOrNull()?.let { lang ->
-          appLocaleManager.setLanguage(lang)
+          if (appLocaleManager.setLanguage(lang)) {
+            localeNeedsRecreate = true
+          }
         }
       }
     }
@@ -346,16 +349,18 @@ class BackupRepository @Inject constructor(
     }
 
     // 6. Thread metadata (PIN / Archive / SIM pref)
-    if (settingsPayload?.threadMeta?.isNotEmpty() == true && permissionsManager.hasPermission(Manifest.permission.READ_SMS)) {
+    if (settingsPayload?.threadMeta?.isNotEmpty() == true && permissionsManager.isRoleHeld(PermissionsManager.ROLE_SMS)) {
       val resolvedMeta = settingsPayload.threadMeta.mapNotNull { meta ->
         if (meta.address.isBlank()) return@mapNotNull null
         val tid = smsRepository.getOrCreateThreadId(meta.address)
         if (tid > 0L) {
+          val existingDraft = smsThreadMetaDao.getByThreadId(tid)?.draftText.orEmpty()
           SmsThreadMetaEntity(
             threadId = tid,
             isPinned = meta.isPinned,
             isArchived = meta.isArchived,
             preferredSimSlot = meta.preferredSimSlot,
+            draftText = existingDraft,
           )
         } else {
           null
@@ -374,6 +379,7 @@ class BackupRepository @Inject constructor(
       callsAdded = callsAdded,
       blockedAdded = blockedAdded,
       duplicatesSkipped = duplicatesSkipped,
+      localeNeedsRecreate = localeNeedsRecreate,
     )
   }
 
@@ -484,8 +490,11 @@ class BackupRepository @Inject constructor(
         val k = normalizer.comparisonKey(p.number)
         if (k.isNotEmpty()) fp.phones.add(k)
       }
-      val nameKey = d.displayName.trim().lowercase()
-      if (nameKey.isNotEmpty()) {
+      val nameKeys = listOf(
+        d.displayName,
+        listOf(d.firstName, d.lastName).filter { it.isNotBlank() }.joinToString(" "),
+      ).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+      nameKeys.forEach { nameKey ->
         if (!hasPhones && d.emails.isEmpty()) {
           fp.phonelessNames.add(nameKey)
         }

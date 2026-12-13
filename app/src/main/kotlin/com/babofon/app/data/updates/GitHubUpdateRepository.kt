@@ -11,11 +11,16 @@ import androidx.core.content.FileProvider
 import com.babofon.app.ui.theme.RemoteThemePack
 import com.babofon.app.ui.theme.ThemePackRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -26,14 +31,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed interface ReleaseCheckResult {
-  data class UpdateAvailable(val release: GitHubReleaseInfo, val installedVersion: String) : ReleaseCheckResult
-  data class UpToDate(val installedVersion: String, val latestTag: String) : ReleaseCheckResult
+  data class UpdateAvailable(val release: GitHubReleaseInfo) : ReleaseCheckResult
+  object UpToDate : ReleaseCheckResult
   data class Failed(val reason: String) : ReleaseCheckResult
 }
 
 sealed interface ResourceSyncResult {
   data class Updated(
-    val packsCount: Int,
     val summaryUk: String,
     val summaryEn: String,
   ) : ResourceSyncResult
@@ -42,7 +46,7 @@ sealed interface ResourceSyncResult {
 }
 
 sealed interface ApkDownloadResult {
-  data class Ready(val apkUri: Uri, val fileName: String) : ApkDownloadResult
+  data class Ready(val apkUri: Uri) : ApkDownloadResult
   data class Failed(val reason: String) : ApkDownloadResult
 }
 
@@ -50,6 +54,9 @@ sealed interface ApkDownloadResult {
 class GitHubUpdateRepository @Inject constructor(
   @ApplicationContext private val context: Context,
 ) {
+  private val repoScope = CoroutineScope(
+    SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
+  )
   private val themesFile: File by lazy {
     File(File(context.filesDir, "themes").apply { mkdirs() }, "remote_themes.json")
   }
@@ -57,8 +64,18 @@ class GitHubUpdateRepository @Inject constructor(
     File(context.cacheDir, "updates").apply { mkdirs() }
   }
 
-  private val _remoteThemePacks = MutableStateFlow<List<RemoteThemePack>>(loadCachedThemePacks())
+  private val _remoteThemePacks = MutableStateFlow<List<RemoteThemePack>>(emptyList())
   val remoteThemePacks: StateFlow<List<RemoteThemePack>> = _remoteThemePacks.asStateFlow()
+
+  private val _remoteThemeCacheLoaded = MutableStateFlow(false)
+  val remoteThemeCacheLoaded: StateFlow<Boolean> = _remoteThemeCacheLoaded.asStateFlow()
+
+  init {
+    repoScope.launch {
+      _remoteThemePacks.value = loadCachedThemePacks()
+      _remoteThemeCacheLoaded.value = true
+    }
+  }
 
   private fun loadCachedThemePacks(): List<RemoteThemePack> {
     if (!themesFile.exists()) return emptyList()
@@ -80,7 +97,10 @@ class GitHubUpdateRepository @Inject constructor(
   }.getOrNull()
 
   fun installedVersionName(): String =
-    currentPackageInfo()?.versionName ?: "0.1.0"
+    currentPackageInfo()?.versionName ?: "0.3.0"
+
+  fun isUpdatedOverExistingInstall(): Boolean =
+    currentPackageInfo()?.let { it.lastUpdateTime > it.firstInstallTime } == true
 
   fun canRequestPackageInstalls(): Boolean =
     runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
@@ -110,9 +130,9 @@ class GitHubUpdateRepository @Inject constructor(
       ?: return@withContext ReleaseCheckResult.Failed("Invalid release metadata from GitHub")
     val installed = installedVersionName()
     if (GitHubUpdateCodec.isNewerVersion(release.versionName, installed)) {
-      ReleaseCheckResult.UpdateAvailable(release = release, installedVersion = installed)
+      ReleaseCheckResult.UpdateAvailable(release = release)
     } else {
-      ReleaseCheckResult.UpToDate(installedVersion = installed, latestTag = release.tagName)
+      ReleaseCheckResult.UpToDate
     }
   }
 
@@ -129,9 +149,13 @@ class GitHubUpdateRepository @Inject constructor(
       val res = fetchSmallText(manifestUrl, maxBytes = 512 * 1024, acceptHeader = "application/json")
       val raw = res.getOrNull()
       if (raw != null) {
-        val parsed = ThemePackRegistry.parseRemoteManifest(raw)
+        val parsed = ThemePackRegistry.parseRemoteManifestOrNull(raw)
+        if (parsed == null) {
+          lastError = "Invalid themes/manifest.json format"
+          continue
+        }
         val previous = if (themesFile.exists()) {
-          runCatching { ThemePackRegistry.parseRemoteManifest(themesFile.readText(Charsets.UTF_8)) }.getOrNull()
+          runCatching { ThemePackRegistry.parseRemoteManifestOrNull(themesFile.readText(Charsets.UTF_8)) }.getOrNull()
         } else {
           null
         }
@@ -145,7 +169,6 @@ class GitHubUpdateRepository @Inject constructor(
         themesFile.writeText(raw, Charsets.UTF_8)
         _remoteThemePacks.value = parsed.packs
         return@withContext ResourceSyncResult.Updated(
-          packsCount = parsed.packs.size,
           summaryUk = summaryUk,
           summaryEn = summaryEn,
         )
@@ -180,6 +203,9 @@ class GitHubUpdateRepository @Inject constructor(
       if (code !in 200..299) {
         return@withContext ApkDownloadResult.Failed("HTTP $code while downloading APK")
       }
+      if (!GitHubUpdateCodec.isAllowedGitHubUrl(conn.url.toString())) {
+        return@withContext ApkDownloadResult.Failed("Blocked redirected non-GitHub URL")
+      }
       val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
       val digest = MessageDigest.getInstance("SHA-256")
       var downloaded = 0L
@@ -191,7 +217,8 @@ class GitHubUpdateRepository @Inject constructor(
           while (true) {
             coroutineContext.ensureActive()
             val read = input.read(buffer)
-            if (read <= 0) break
+            if (read == -1) break
+            if (read == 0) continue
             output.write(buffer, 0, read)
             digest.update(buffer, 0, read)
             downloaded += read
@@ -207,19 +234,31 @@ class GitHubUpdateRepository @Inject constructor(
         }
       }
 
+      if (downloaded == 0L || (total > 0L && downloaded != total)) {
+        outFile.delete()
+        return@withContext ApkDownloadResult.Failed("Incomplete APK download")
+      }
+
       val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
       val shaUrl = release.sha256DownloadUrl
-      if (!shaUrl.isNullOrBlank() && GitHubUpdateCodec.isAllowedGitHubUrl(shaUrl)) {
-        val shaText = fetchSmallText(shaUrl, maxBytes = 64 * 1024, acceptHeader = "text/plain").getOrNull()
-        val expected = shaText?.let { GitHubUpdateCodec.extractSha256Token(it, "apk") }
-        if (expected != null && !expected.equals(actualSha, ignoreCase = true)) {
+      if (!shaUrl.isNullOrBlank()) {
+        if (!GitHubUpdateCodec.isAllowedGitHubUrl(shaUrl)) {
           outFile.delete()
-          return@withContext ApkDownloadResult.Failed("APK SHA-256 checksum mismatch")
+          return@withContext ApkDownloadResult.Failed("Blocked untrusted checksum URL")
+        }
+        val shaText = fetchSmallText(shaUrl, maxBytes = 64 * 1024, acceptHeader = "text/plain").getOrNull()
+        val expected = shaText?.let { GitHubUpdateCodec.extractSha256Token(it, release.apkAssetName ?: "apk") }
+        if (expected == null || !expected.equals(actualSha, ignoreCase = true)) {
+          outFile.delete()
+          return@withContext ApkDownloadResult.Failed("APK SHA-256 verification failed")
         }
       }
 
       val providerUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-      ApkDownloadResult.Ready(apkUri = providerUri, fileName = outFile.name)
+      ApkDownloadResult.Ready(apkUri = providerUri)
+    } catch (ce: CancellationException) {
+      outFile.delete()
+      throw ce
     } catch (err: Exception) {
       outFile.delete()
       ApkDownloadResult.Failed(err.message ?: "APK download failed")
@@ -248,6 +287,7 @@ class GitHubUpdateRepository @Inject constructor(
       if (code !in 200..299) {
         error("HTTP $code")
       }
+      require(GitHubUpdateCodec.isAllowedGitHubUrl(conn.url.toString())) { "Untrusted redirect URL" }
       val stream = conn.inputStream
       val bytes = stream.readNBytesCompat(maxBytes)
       String(bytes, Charsets.UTF_8)
@@ -262,7 +302,8 @@ class GitHubUpdateRepository @Inject constructor(
     var total = 0
     while (true) {
       val r = read(buf)
-      if (r <= 0) break
+      if (r == -1) break
+      if (r == 0) continue
       if (total + r > maxBytes) error("Response too large")
       out.write(buf, 0, r)
       total += r

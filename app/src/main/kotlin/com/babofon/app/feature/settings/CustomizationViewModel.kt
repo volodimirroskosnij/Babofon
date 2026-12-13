@@ -37,6 +37,10 @@ class CustomizationViewModel @Inject constructor(
   val isUkrainian: StateFlow<Boolean> = _isUkrainian.asStateFlow()
 
   init {
+    refreshLocale()
+  }
+
+  fun refreshLocale() {
     viewModelScope.launch(Dispatchers.IO) {
       _isUkrainian.value = localeManager.isUkrainianActive()
     }

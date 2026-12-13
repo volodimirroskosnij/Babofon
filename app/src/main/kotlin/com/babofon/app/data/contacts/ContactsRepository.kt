@@ -225,7 +225,6 @@ class ContactsRepository @Inject constructor(
           id = entity.contactId,
           displayName = entity.displayName,
           phoneNumber = entity.primaryPhone,
-          primaryEmail = entity.primaryEmail,
           photoUri = entity.photoUri,
         )
       }
@@ -547,8 +546,15 @@ class ContactsRepository @Inject constructor(
               CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
                 if (structuredNameDataId == null) {
                   structuredNameDataId = dataId
-                  firstName = cursor.getString(3).orEmpty()
-                  lastName = cursor.getString(4).orEmpty()
+                  val rawFirst = cursor.getString(3).orEmpty()
+                  val rawLast = cursor.getString(4).orEmpty()
+                  if (forEdit && rawFirst.isBlank() && rawLast.isBlank() && data1.isNotBlank()) {
+                    firstName = data1.trim()
+                    lastName = ""
+                  } else {
+                    firstName = rawFirst
+                    lastName = rawLast
+                  }
                 }
               }
               CommonDataKinds.Phone.CONTENT_ITEM_TYPE -> {
@@ -904,7 +910,24 @@ class ContactsRepository @Inject constructor(
         )
       }.getOrDefault(0)
       if (rawDeleted > 0) {
-        removedIds.addAll(chunk)
+        val remaining = HashSet<Long>()
+        runCatching {
+          resolver.query(
+            ContactsContract.RawContacts.CONTENT_URI,
+            arrayOf(ContactsContract.RawContacts.CONTACT_ID),
+            "${ContactsContract.RawContacts.CONTACT_ID} IN ($placeholders) AND ${ContactsContract.RawContacts.DELETED} = 0",
+            args,
+            null,
+          )?.use { cursor ->
+            while (cursor.moveToNext()) {
+              remaining.add(cursor.getLong(0))
+            }
+          }
+        }.onSuccess {
+          chunk.forEach { cid -> if (cid !in remaining) removedIds.add(cid) }
+        }.onFailure {
+          removedIds.addAll(chunk)
+        }
       }
     }
     if (removedIds.isNotEmpty()) {
@@ -1329,31 +1352,33 @@ class ContactsRepository @Inject constructor(
 
   private fun findPrimaryWritableRawContact(contactId: Long): RawContactInfo? {
     val raws = mutableListOf<RawContactInfo>()
-    resolver.query(
-      ContactsContract.RawContacts.CONTENT_URI,
-      arrayOf(
-        ContactsContract.RawContacts._ID,
-        ContactsContract.RawContacts.ACCOUNT_NAME,
-        ContactsContract.RawContacts.ACCOUNT_TYPE,
-      ),
-      "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
-      arrayOf(contactId.toString()),
-      null,
-    )?.use { cursor ->
-      while (cursor.moveToNext()) {
-        raws.add(
-          RawContactInfo(
-            rawContactId = cursor.getLong(0),
-            accountName = cursor.getString(1),
-            accountType = cursor.getString(2),
-          ),
-        )
+    runCatching {
+      resolver.query(
+        ContactsContract.RawContacts.CONTENT_URI,
+        arrayOf(
+          ContactsContract.RawContacts._ID,
+          ContactsContract.RawContacts.ACCOUNT_NAME,
+          ContactsContract.RawContacts.ACCOUNT_TYPE,
+        ),
+        "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
+        arrayOf(contactId.toString()),
+        null,
+      )?.use { cursor ->
+        while (cursor.moveToNext()) {
+          raws.add(
+            RawContactInfo(
+              rawContactId = cursor.getLong(0),
+              accountName = cursor.getString(1),
+              accountType = cursor.getString(2),
+            ),
+          )
+        }
       }
     }
     return pickPrimaryWritableRaw(raws)
   }
 
-  private fun lookupContactIdForRaw(rawContactId: Long): Long? {
+  private fun lookupContactIdForRaw(rawContactId: Long): Long? = runCatching {
     resolver.query(
       ContactsContract.RawContacts.CONTENT_URI,
       arrayOf(ContactsContract.RawContacts.CONTACT_ID),
@@ -1361,10 +1386,10 @@ class ContactsRepository @Inject constructor(
       arrayOf(rawContactId.toString()),
       null,
     )?.use { cursor ->
-      if (cursor.moveToFirst()) return cursor.getLong(0)
+      if (cursor.moveToFirst()) return@runCatching cursor.getLong(0)
     }
-    return null
-  }
+    null
+  }.getOrNull()
 
   private fun observeSystemChanges(): Flow<Unit> = callbackFlow {
     if (!hasReadContacts()) {
@@ -1477,7 +1502,7 @@ class ContactsRepository @Inject constructor(
           prev.isFavorite == starred &&
           prev.photoUri == photoUri &&
           prev.primaryEmail == emailLower &&
-          (rawName.isEmpty() || prev.displayName == rawName) &&
+          (rawName.isNotEmpty() && prev.displayName == rawName) &&
           (existingPhoneCounts[contactId] ?: 0) == phones.size
 
         if (canReuse && prev != null) {

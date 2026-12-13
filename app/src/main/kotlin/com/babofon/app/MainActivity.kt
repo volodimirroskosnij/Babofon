@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,7 @@ import com.babofon.app.feature.messages.notification.SmsNotificationManager
 import com.babofon.app.navigation.BabofonNavHost
 import com.babofon.app.navigation.MainTab
 import com.babofon.app.ui.theme.BabofonTheme
+import com.babofon.app.ui.theme.BuiltinThemeIds
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
 
   private var externalDialNumber by mutableStateOf<String?>(null)
   private var externalSmsLaunch by mutableStateOf<ExternalSmsLaunch?>(null)
+  private var externalTab by mutableStateOf<MainTab?>(null)
   private var desiredNewYearLauncherIcon: Boolean? = null
 
   override fun attachBaseContext(newBase: Context) {
@@ -86,9 +89,18 @@ class MainActivity : ComponentActivity() {
     setContent {
       val settledSettings by appPreferences.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
       val remotePacks by gitHubUpdateRepository.remoteThemePacks.collectAsStateWithLifecycle()
+      val cacheLoaded by gitHubUpdateRepository.remoteThemeCacheLoaded.collectAsStateWithLifecycle()
 
-      desiredNewYearLauncherIcon = settledSettings?.let { settled ->
-        remotePacks.firstOrNull { it.id == settled.themePackId }?.usesNewYearLogo == true
+      LaunchedEffect(settledSettings, remotePacks, cacheLoaded) {
+        val settled = settledSettings
+        if (settled != null && cacheLoaded) {
+          val matchingPack = remotePacks.firstOrNull { it.id == settled.themePackId }
+          desiredNewYearLauncherIcon = when {
+            settled.themePackId == BuiltinThemeIds.DEFAULT -> false
+            matchingPack != null -> matchingPack.usesNewYearLogo
+            else -> null
+          }
+        }
       }
 
       val settings = settledSettings ?: UserSettings()
@@ -107,6 +119,8 @@ class MainActivity : ComponentActivity() {
           BabofonNavHost(
             startAtOnboarding = startAtOnboarding,
             initialTab = initialTab,
+            externalTab = externalTab,
+            onExternalTabConsumed = { externalTab = null },
             externalDialNumber = externalDialNumber,
             onExternalDialConsumed = { externalDialNumber = null },
             externalSmsLaunch = externalSmsLaunch,
@@ -119,7 +133,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
-    if (!isChangingConfigurations && callController.uiState.value.calls.isEmpty()) {
+    if (!isChangingConfigurations && !callController.hasAnyTelecomCalls()) {
       desiredNewYearLauncherIcon?.let { useNewYear ->
         appLauncherIconManager.syncLauncherIconAsync(useNewYear)
       }
@@ -141,14 +155,27 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (shouldSwitchTabOnIntent(intent)) {
+      externalTab = resolveInitialTab(intent)
+    }
     extractDialNumber(intent)?.let { externalDialNumber = it }
     extractSmsLaunch(intent)?.let { externalSmsLaunch = it }
+  }
+
+  private fun shouldSwitchTabOnIntent(intent: Intent?): Boolean {
+    if (intent == null) return false
+    if (intent.getBooleanExtra(SmsNotificationManager.EXTRA_OPEN_MESSAGES_TAB, false)) return true
+    if (intent.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L) > 0L) return true
+    if (!intent.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).isNullOrBlank()) return true
+    val action = intent.action
+    return action == Intent.ACTION_SENDTO || action == Intent.ACTION_VIEW || action == Intent.ACTION_DIAL
   }
 
   private fun resolveInitialTab(intent: Intent?): MainTab {
     val action = intent?.action
     val hasSmsScheme = SmsIntentParser.isSmsScheme(intent?.data?.scheme)
     return when {
+      intent?.getBooleanExtra(SmsNotificationManager.EXTRA_OPEN_MESSAGES_TAB, false) == true -> MainTab.MESSAGES
       action == Intent.ACTION_SENDTO || (action == Intent.ACTION_VIEW && hasSmsScheme) -> MainTab.MESSAGES
       intent?.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L)?.let { it > 0L } == true -> MainTab.MESSAGES
       !intent?.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).isNullOrBlank() -> MainTab.MESSAGES

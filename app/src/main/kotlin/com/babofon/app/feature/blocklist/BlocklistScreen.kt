@@ -136,7 +136,7 @@ fun BlocklistScreen(
         .fillMaxSize()
         .padding(innerPadding),
     ) {
-      if (!uiState.canManage) {
+      if (!uiState.isChecking && !uiState.canManage) {
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = MaterialTheme.colorScheme.secondaryContainer,

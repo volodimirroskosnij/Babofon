@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,7 +86,17 @@ fun SettingsScreen(
   val lifecycleOwner = LocalLifecycleOwner.current
   val context = LocalContext.current
 
-  var pendingInstallPromptNote by remember { mutableStateOf(false) }
+  var pendingInstallPromptNote by rememberSaveable { mutableStateOf(false) }
+
+  val handleApkInstall: (Uri) -> Unit = { apkUri ->
+    if (!viewModel.canRequestPackageInstalls()) {
+      pendingInstallPromptNote = true
+      runCatching { context.startActivity(viewModel.unknownSourcesIntent()) }
+    } else {
+      pendingInstallPromptNote = false
+      runCatching { context.startActivity(viewModel.installApkIntent(apkUri)) }
+    }
+  }
 
   val recreateForLocale: () -> Unit = {
     context.findActivity()?.recreate()
@@ -299,12 +310,12 @@ fun SettingsScreen(
         RoleStatusRow(
           label = stringResource(R.string.onboarding_role_dialer),
           active = permissions.isDefaultDialer,
-          onClick = { runCatching { roleLauncher.launch(viewModel.dialerRoleIntent()) } },
+          onClick = { viewModel.prepareDialerRoleIntent { runCatching { roleLauncher.launch(it) } } },
         )
         RoleStatusRow(
           label = stringResource(R.string.onboarding_role_sms),
           active = permissions.isDefaultSms,
-          onClick = { runCatching { roleLauncher.launch(viewModel.smsRoleIntent()) } },
+          onClick = { viewModel.prepareSmsRoleIntent { runCatching { roleLauncher.launch(it) } } },
         )
       }
 
@@ -317,6 +328,7 @@ fun SettingsScreen(
         ),
         modifier = Modifier
           .fillMaxWidth()
+          .clip(RoundedCornerShape(16.dp))
           .clickable(onClick = onOpenBlocklist),
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -340,6 +352,7 @@ fun SettingsScreen(
         ),
         modifier = Modifier
           .fillMaxWidth()
+          .clip(RoundedCornerShape(16.dp))
           .clickable(onClick = onOpenBackup),
       ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -442,7 +455,7 @@ fun SettingsScreen(
         }
 
         val statusMessage = when (updateState.statusCode) {
-          "IN_PROGRESS", "UP_TO_DATE" -> stringResource(R.string.github_in_progress)
+          "IN_PROGRESS" -> stringResource(R.string.github_in_progress)
           "UPDATE_AVAILABLE" -> stringResource(R.string.github_update_available, updateState.statusArg.orEmpty())
           "ERROR" -> stringResource(R.string.github_error_prefix, updateState.statusArg.orEmpty())
           else -> null
@@ -463,7 +476,12 @@ fun SettingsScreen(
   val release = updateState.availableRelease
   if (release != null) {
     AlertDialog(
-      onDismissRequest = { if (!updateState.isDownloadingApk) viewModel.dismissReleaseDialog() },
+      onDismissRequest = {
+        if (!updateState.isDownloadingApk) {
+          pendingInstallPromptNote = false
+          viewModel.dismissReleaseDialog()
+        }
+      },
       title = { Text(stringResource(R.string.github_update_dialog_title, release.versionName)) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -503,31 +521,13 @@ fun SettingsScreen(
         val readyUri = updateState.readyApkUri
         when {
           readyUri != null -> TextButton(
-            onClick = {
-              if (!viewModel.canRequestPackageInstalls()) {
-                pendingInstallPromptNote = true
-                runCatching { context.startActivity(viewModel.unknownSourcesIntent()) }
-              } else {
-                pendingInstallPromptNote = false
-                runCatching { context.startActivity(viewModel.installApkIntent(readyUri)) }
-              }
-            },
+            onClick = { handleApkInstall(readyUri) },
           ) {
             Text(stringResource(R.string.github_update_install_btn))
           }
           release.apkDownloadUrl != null -> TextButton(
             enabled = !updateState.isDownloadingApk,
-            onClick = {
-              viewModel.downloadAvailableApk { apkUri ->
-                if (!viewModel.canRequestPackageInstalls()) {
-                  pendingInstallPromptNote = true
-                  runCatching { context.startActivity(viewModel.unknownSourcesIntent()) }
-                } else {
-                  pendingInstallPromptNote = false
-                  runCatching { context.startActivity(viewModel.installApkIntent(apkUri)) }
-                }
-              }
-            },
+            onClick = { viewModel.downloadAvailableApk(handleApkInstall) },
           ) {
             Text(stringResource(R.string.github_update_download_btn))
           }
@@ -596,7 +596,7 @@ private fun RoleStatusRow(
       .fillMaxWidth()
       .clip(RoundedCornerShape(10.dp))
       .clickable(onClick = onClick)
-      .padding(vertical = 4.dp),
+      .padding(vertical = 8.dp, horizontal = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
@@ -604,7 +604,7 @@ private fun RoleStatusRow(
     if (active) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
           text = stringResource(R.string.onboarding_role_active),
@@ -613,22 +613,22 @@ private fun RoleStatusRow(
           maxLines = 1,
           softWrap = false,
         )
-        TextButton(onClick = onClick) {
-          Text(
-            text = stringResource(R.string.onboarding_role_switch),
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
-      }
-    } else {
-      TextButton(onClick = onClick) {
         Text(
-          text = stringResource(R.string.onboarding_role_set),
+          text = stringResource(R.string.onboarding_role_switch),
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
           maxLines = 1,
           softWrap = false,
         )
       }
+    } else {
+      Text(
+        text = stringResource(R.string.onboarding_role_set),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        softWrap = false,
+      )
     }
   }
 }

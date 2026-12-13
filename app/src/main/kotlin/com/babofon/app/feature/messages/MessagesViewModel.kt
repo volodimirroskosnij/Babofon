@@ -56,14 +56,11 @@ class MessagesViewModel @Inject constructor(
     refreshDefaultSmsRole()
   }
 
-  @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-  private val threadsFlow = combine(
-    _searchQuery.debounce(150L),
-    _showArchived,
-  ) { query, archived -> query to archived }
-    .flatMapLatest { (query, archived) ->
-      smsRepository.observeThreads(query = query, showArchived = archived)
-    }
+  @OptIn(FlowPreview::class)
+  private val threadsFlow = smsRepository.observeThreads(
+    queryFlow = _searchQuery.debounce(150L),
+    showArchivedFlow = _showArchived,
+  )
 
   val uiState: StateFlow<MessagesUiState> = combine(
     _showArchived,
@@ -114,13 +111,6 @@ class MessagesViewModel @Inject constructor(
   fun markRead(threadId: Long) {
     viewModelScope.launch {
       smsRepository.markThreadRead(threadId)
-      notificationManager.cancelForThread(threadId)
-    }
-  }
-
-  fun deleteThread(threadId: Long) {
-    viewModelScope.launch {
-      smsRepository.deleteThread(threadId)
       notificationManager.cancelForThread(threadId)
     }
   }

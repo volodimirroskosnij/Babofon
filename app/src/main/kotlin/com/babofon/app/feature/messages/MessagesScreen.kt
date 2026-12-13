@@ -262,7 +262,7 @@ fun MessagesScreen(
         item(key = "role_banner", contentType = "role_banner") {
           Surface(
             onClick = {
-              viewModel.requestDefaultSmsIntent()?.let { roleLauncher.launch(it) }
+              viewModel.requestDefaultSmsIntent()?.let { runCatching { roleLauncher.launch(it) } }
             },
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.secondaryContainer,

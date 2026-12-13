@@ -26,6 +26,7 @@ import javax.inject.Inject
 data class ContactEditUiState(
   val isEditMode: Boolean = false,
   val isLoading: Boolean = true,
+  val isMissingContact: Boolean = false,
   val isSaving: Boolean = false,
   val validationError: Boolean = false,
   val saveError: Boolean = false,
@@ -106,6 +107,14 @@ class ContactEditViewModel @Inject constructor(
           )
           return@launch
         }
+        _uiState.value = ContactEditUiState(
+          isEditMode = true,
+          isLoading = false,
+          isMissingContact = true,
+          availableAccounts = accounts,
+          selectedAccount = preferred,
+        )
+        return@launch
       }
 
       _uiState.value = ContactEditUiState(

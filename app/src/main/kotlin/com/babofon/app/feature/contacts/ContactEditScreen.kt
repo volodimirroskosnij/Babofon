@@ -77,6 +77,7 @@ fun ContactEditScreen(
   val saveErrorText = stringResource(R.string.contact_save_error)
   var showDatePicker by rememberSaveable { mutableStateOf(false) }
   var cropSourceUri by rememberSaveable { mutableStateOf<String?>(null) }
+  var cropSourceFromPicker by rememberSaveable { mutableStateOf(false) }
   var originalPickedPhotoUri by rememberSaveable { mutableStateOf<String?>(null) }
 
   LaunchedEffect(state.saveError) {
@@ -90,18 +91,24 @@ fun ContactEditScreen(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
     if (uri != null) {
-      val picked = uri.toString()
-      originalPickedPhotoUri = picked
-      cropSourceUri = picked
+      cropSourceUri = uri.toString()
+      cropSourceFromPicker = true
     }
   }
 
   cropSourceUri?.let { pendingCropUri ->
     ContactPhotoCropDialog(
       sourceUri = Uri.parse(pendingCropUri),
-      onDismiss = { cropSourceUri = null },
-      onCropped = { croppedUri ->
+      onDismiss = {
         cropSourceUri = null
+        cropSourceFromPicker = false
+      },
+      onCropped = { croppedUri ->
+        if (cropSourceFromPicker) {
+          originalPickedPhotoUri = pendingCropUri
+        }
+        cropSourceUri = null
+        cropSourceFromPicker = false
         viewModel.onPhotoPicked(croppedUri.toString())
       },
     )
@@ -127,17 +134,19 @@ fun ContactEditScreen(
           }
         },
         actions = {
-          TextButton(
-            onClick = { viewModel.save(onSaved) },
-            enabled = !state.isLoading && !state.isSaving,
-          ) {
-            if (state.isSaving) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-              )
-            } else {
-              Text(stringResource(R.string.contact_save))
+          if (!state.isMissingContact) {
+            TextButton(
+              onClick = { viewModel.save(onSaved) },
+              enabled = !state.isLoading && !state.isSaving,
+            ) {
+              if (state.isSaving) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                )
+              } else {
+                Text(stringResource(R.string.contact_save))
+              }
             }
           }
         },
@@ -152,6 +161,19 @@ fun ContactEditScreen(
         contentAlignment = Alignment.Center,
       ) {
         CircularProgressIndicator()
+      }
+    } else if (state.isMissingContact) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = stringResource(R.string.contact_not_found),
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     } else {
       Column(
@@ -176,6 +198,7 @@ fun ContactEditScreen(
             size = 88.dp,
             modifier = if (!state.photoUri.isNullOrBlank()) {
               Modifier.clickable {
+                cropSourceFromPicker = false
                 cropSourceUri = originalPickedPhotoUri ?: state.photoUri
               }
             } else {
@@ -187,9 +210,11 @@ fun ContactEditScreen(
           ) {
             OutlinedButton(
               onClick = {
-                photoPickerLauncher.launch(
-                  PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                runCatching {
+                  photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                  )
+                }
               },
             ) {
               Icon(
@@ -206,7 +231,10 @@ fun ContactEditScreen(
             }
             if (!state.photoUri.isNullOrBlank()) {
               OutlinedButton(
-                onClick = { cropSourceUri = originalPickedPhotoUri ?: state.photoUri },
+                onClick = {
+                  cropSourceFromPicker = false
+                  cropSourceUri = originalPickedPhotoUri ?: state.photoUri
+                },
               ) {
                 Text(
                   text = stringResource(R.string.contact_photo_recrop),

@@ -33,6 +33,7 @@ class HeadlessSmsSendService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     latestStartId = startId
+    activeTasks.incrementAndGet()
     if (intent?.action == TelephonyManager.ACTION_RESPOND_VIA_MESSAGE) {
       val parsed = SmsIntentParser.parse(intent)
       val recipients = parsed?.recipients.orEmpty()
@@ -44,7 +45,6 @@ class HeadlessSmsSendService : Service() {
       ).firstOrNull { it >= 0 }
 
       if (recipients.isNotEmpty() && body.isNotEmpty()) {
-        activeTasks.incrementAndGet()
         scope.launch {
           try {
             recipients.forEach { recipient ->
@@ -59,8 +59,8 @@ class HeadlessSmsSendService : Service() {
         return START_NOT_STICKY
       }
     }
-    if (activeTasks.get() == 0) {
-      stopSelf(startId)
+    if (activeTasks.decrementAndGet() == 0) {
+      stopSelf(latestStartId)
     }
     return START_NOT_STICKY
   }

@@ -1,6 +1,6 @@
 {
-  "changelogUk": "• Додано тему «Новий рік» у зовнішній каталог GitHub\n• Теми тепер можна оновлювати без перезбірки додатка",
-  "changelogEn": "• Moved the New Year theme to the GitHub catalog\n• Themes can now be updated independently of app builds",
+  "changelogUk": "• Оновлено приклади тем оформлення з GitHub",
+  "changelogEn": "• Updated GitHub theme pack examples",
   "themes": [
     {
       "id": "frost_emerald",

@@ -14,9 +14,9 @@ class CallActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val callId = intent.getIntExtra(EXTRA_CALL_ID, -1)
     when (intent.action) {
-      ACTION_ANSWER -> callController.answerRingingCall()
+      ACTION_ANSWER -> callController.answerRingingCall(callId, launchUi = true)
       ACTION_IGNORE -> callController.ignoreRingingCall(callId)
-      ACTION_DECLINE -> callController.declineRingingCall()
+      ACTION_DECLINE -> callController.declineRingingCall(callId)
       ACTION_HANGUP -> {
         if (callId > 0) {
           callController.disconnectCall(callId)

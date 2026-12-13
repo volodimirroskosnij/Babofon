@@ -5,13 +5,18 @@ import android.net.Uri
 import android.util.LruCache
 import com.babofon.app.core.common.AppBitmapCompat
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -72,11 +77,8 @@ import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import com.babofon.app.R
 import com.babofon.app.core.model.FavoriteContactUi
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 val LongSetSaver: Saver<Set<Long>, LongArray> = Saver(
   save = { it.toLongArray() },
@@ -240,8 +242,9 @@ object ContactPhotoLoader {
   private val highResCache = object : LruCache<String, CachedPhoto>(MAX_HIGH_RES_CACHE_BYTES) {
     override fun sizeOf(key: String, value: CachedPhoto): Int = value.byteCount
   }
-  private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
-  private val inFlightHighRes = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
+  private val loaderScope = CoroutineScope(SupervisorJob() + decodeDispatcher)
+  private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+  private val inFlightHighRes = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 
   fun getCached(uri: String): ImageBitmap? = cache.get(uri)?.imageBitmap
 
@@ -277,7 +280,7 @@ object ContactPhotoLoader {
     uriString: String,
     targetMaxDimPx: Int,
     targetCache: LruCache<String, CachedPhoto>,
-    targetInFlight: ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>,
+    targetInFlight: ConcurrentHashMap<String, Deferred<ImageBitmap?>>,
   ): ImageBitmap? {
     targetCache.get(uriString)?.let { return it.imageBitmap }
 
@@ -286,42 +289,34 @@ object ContactPhotoLoader {
       return existing.await()
     }
 
-    val created = CompletableDeferred<ImageBitmap?>()
-    val raced = targetInFlight.putIfAbsent(uriString, created)
-    if (raced != null) {
-      return raced.await()
-    }
-
-    return try {
-      val decoded = withContext(decodeDispatcher) {
-        coroutineContext.ensureActive()
-        val parsedUri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@withContext null
-        try {
-          val bitmap = AppBitmapCompat.decodeSampledBitmap(
-            resolver = context.contentResolver,
-            uri = parsedUri,
-            maxDimPx = targetMaxDimPx,
-          ) ?: return@withContext null
-          val imageBitmap = bitmap.asImageBitmap()
+    val appContext = context.applicationContext
+    val job = loaderScope.async(start = CoroutineStart.LAZY) {
+      val versionAtStart = cacheVersion
+      try {
+        val parsedUri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@async null
+        val bitmap = AppBitmapCompat.decodeSampledBitmap(
+          resolver = appContext.contentResolver,
+          uri = parsedUri,
+          maxDimPx = targetMaxDimPx,
+        ) ?: return@async null
+        val imageBitmap = bitmap.asImageBitmap()
+        if (cacheVersion == versionAtStart) {
           targetCache.put(uriString, CachedPhoto(imageBitmap, bitmap.allocationByteCount.coerceAtLeast(1)))
-          imageBitmap
-        } catch (ce: CancellationException) {
-          throw ce
-        } catch (_: Throwable) {
-          null
         }
+        imageBitmap
+      } catch (_: Throwable) {
+        null
       }
-      created.complete(decoded)
-      decoded
-    } catch (ce: CancellationException) {
-      created.cancel(ce)
-      throw ce
-    } catch (t: Throwable) {
-      created.complete(null)
-      null
-    } finally {
-      targetInFlight.remove(uriString, created)
     }
+    val raced = targetInFlight.putIfAbsent(uriString, job)
+    val targetJob = raced ?: job
+    targetJob.invokeOnCompletion {
+      targetInFlight.remove(uriString, targetJob)
+    }
+    if (raced == null) {
+      job.start()
+    }
+    return targetJob.await()
   }
 }
 
@@ -511,24 +506,25 @@ fun AutoFitNavLabel(
   text: String,
   modifier: Modifier = Modifier,
 ) {
-  var fontSize by remember(text) { mutableStateOf(12.sp) }
-  var letterSpacing by remember(text) { mutableStateOf(0.sp) }
-  Text(
-    text = text,
-    maxLines = 1,
-    softWrap = false,
-    overflow = TextOverflow.Ellipsis,
-    textAlign = TextAlign.Center,
-    fontSize = fontSize,
-    letterSpacing = letterSpacing,
-    onTextLayout = { result ->
-      if (result.didOverflowWidth && fontSize.value > 8.5f) {
-        fontSize = (fontSize.value - 0.5f).coerceAtLeast(8.5f).sp
-        letterSpacing = (-0.2).sp
-      }
-    },
-    modifier = modifier,
-  )
+  BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+    var fontSize by remember(text, maxWidth) { mutableStateOf(12.sp) }
+    var letterSpacing by remember(text, maxWidth) { mutableStateOf(0.sp) }
+    Text(
+      text = text,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis,
+      textAlign = TextAlign.Center,
+      fontSize = fontSize,
+      letterSpacing = letterSpacing,
+      onTextLayout = { result ->
+        if (result.didOverflowWidth && fontSize.value > 8.5f) {
+          fontSize = (fontSize.value - 0.5f).coerceAtLeast(8.5f).sp
+          letterSpacing = (-0.2).sp
+        }
+      },
+    )
+  }
 }
 
 @Composable

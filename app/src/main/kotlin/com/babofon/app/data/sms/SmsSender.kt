@@ -24,7 +24,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed interface SmsSendResult {
-  data class Sent(val messageId: Long) : SmsSendResult
+  object Sent : SmsSendResult
   object DefaultRoleRequired : SmsSendResult
   object Failed : SmsSendResult
 }
@@ -53,7 +53,6 @@ class SmsSender @Inject constructor(
       return SmsLengthInfo(
         segments = 0,
         usedInCurrentSegment = 0,
-        remainingInCurrentSegment = 160,
         isUnicode = false,
         segmentCapacity = 160,
       )
@@ -72,7 +71,6 @@ class SmsSender @Inject constructor(
     return SmsLengthInfo(
       segments = segments,
       usedInCurrentSegment = usedInCurrent,
-      remainingInCurrentSegment = clampedRemaining,
       isUnicode = isUnicode,
       segmentCapacity = perSeg,
     )
@@ -189,12 +187,11 @@ class SmsSender @Inject constructor(
         return@withContext SmsSendResult.Failed
       }
 
-      SmsSendResult.Sent(messageId)
+      SmsSendResult.Sent
     }
 
   suspend fun retrySms(messageId: Long, address: String, body: String, subscriptionId: Int?): SmsSendResult {
-    val result = sendSms(address, body, subscriptionId)
-    if (result is SmsSendResult.Sent && messageId > 0L) {
+    if (messageId > 0L && isDefaultSmsApp() && address.isNotBlank() && body.isNotBlank()) {
       withContext(Dispatchers.IO) {
         progressMutex.withLock {
           smsSendProgressDao.deleteByMessageId(messageId)
@@ -205,7 +202,7 @@ class SmsSender @Inject constructor(
         }
       }
     }
-    return result
+    return sendSms(address, body, subscriptionId)
   }
 
   suspend fun onSentResult(messageId: Long, totalParts: Int, partIndex: Int, resultCode: Int) =
@@ -268,11 +265,7 @@ class SmsSender @Inject constructor(
 
         if (smsStatus >= Telephony.Sms.STATUS_FAILED) {
           smsSendProgressDao.upsert(existing.copy(hasFailed = true))
-          val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
-          val values = ContentValues().apply {
-            put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_FAILED)
-          }
-          runCatching { context.contentResolver.update(uri, values, null, null) }
+          markMessageFailed(messageId)
           return@withLock
         }
 

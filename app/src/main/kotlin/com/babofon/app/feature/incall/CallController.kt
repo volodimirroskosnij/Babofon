@@ -11,6 +11,7 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.PhoneAccountHandle
+import android.telecom.PhoneAccountSuggestion
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import com.babofon.app.R
@@ -97,7 +98,7 @@ class CallController @Inject constructor(
       val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
           val wasIgnored = ignoredCallIds.contains(callId)
-          if (!isRingingState(state)) {
+          if (wasIgnored && (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING)) {
             ignoredCallIds.remove(callId)
           }
           publishState()
@@ -179,10 +180,17 @@ class CallController @Inject constructor(
     }
   }
 
-  fun answerRingingCall() {
+  fun answerRingingCall(callId: Int = -1, launchUi: Boolean = false) {
     runOnMain {
-      val ringing = visibleTelecomCalls().firstOrNull { isRingingState(callStateOf(it.second)) }?.second ?: return@runOnMain
+      val ringing = findRingingCall(callId) ?: return@runOnMain
+      val resolvedId = callIds[ringing]
+      if (resolvedId != null) {
+        ignoredCallIds.remove(resolvedId)
+      }
       ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
+      if (launchUi) {
+        launchInCallActivity(showDialpad = false)
+      }
     }
   }
 
@@ -208,17 +216,24 @@ class CallController @Inject constructor(
     }
   }
 
-  fun declineRingingCall() {
+  fun declineRingingCall(callId: Int = -1) {
     runOnMain {
-      val ringing = visibleTelecomCalls().firstOrNull { isRingingState(callStateOf(it.second)) }?.second ?: return@runOnMain
+      val ringing = findRingingCall(callId) ?: return@runOnMain
       ringing.reject(false, null)
     }
   }
 
+  private fun findRingingCall(callId: Int): Call? =
+    if (callId > 0) {
+      activeCalls[callId]?.takeIf { isRingingState(callStateOf(it)) }
+    } else {
+      null
+    } ?: visibleTelecomCalls().firstOrNull { isRingingState(callStateOf(it.second)) }?.second
+
   fun disconnectPrimaryCall() {
     runOnMain {
       val target = pickPrimaryTelecomCall() ?: return@runOnMain
-      if (callStateOf(target) == Call.STATE_RINGING) {
+      if (isRingingState(callStateOf(target))) {
         target.reject(false, null)
       } else {
         target.disconnect()
@@ -244,7 +259,7 @@ class CallController @Inject constructor(
   fun disconnectCall(callId: Int) {
     runOnMain {
       val target = activeCalls[callId] ?: return@runOnMain
-      if (callStateOf(target) == Call.STATE_RINGING) {
+      if (isRingingState(callStateOf(target))) {
         target.reject(false, null)
       } else {
         target.disconnect()
@@ -375,6 +390,8 @@ class CallController @Inject constructor(
     }
   }
 
+  fun hasAnyTelecomCalls(): Boolean = activeCalls.isNotEmpty()
+
   fun openInCallScreen(showDialpad: Boolean = false) {
     runOnMain {
       if (_uiState.value.calls.isNotEmpty()) {
@@ -434,7 +451,9 @@ class CallController @Inject constructor(
       notificationManager.cancelIncomingNotification()
     }
 
-    val ongoing = state.calls.firstOrNull {
+    val ongoing = state.primaryCall?.takeIf {
+      it.status != CallStatus.DISCONNECTED && it.status != CallStatus.RINGING
+    } ?: state.calls.firstOrNull {
       it.status != CallStatus.DISCONNECTED && it.status != CallStatus.RINGING
     }
     val service = inCallService
@@ -467,13 +486,8 @@ class CallController @Inject constructor(
       ?: formattedNumber
 
     val callState = callStateOf(call)
-    @Suppress("DEPRECATION")
     val availableAccounts = if (callState == Call.STATE_SELECT_PHONE_ACCOUNT) {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        details.intentExtras?.getParcelableArrayList(Call.AVAILABLE_PHONE_ACCOUNTS, PhoneAccountHandle::class.java).orEmpty()
-      } else {
-        details.intentExtras?.getParcelableArrayList<PhoneAccountHandle>(Call.AVAILABLE_PHONE_ACCOUNTS).orEmpty()
-      }
+      extractAvailableAccounts(details)
     } else {
       emptyList()
     }
@@ -486,11 +500,27 @@ class CallController @Inject constructor(
       status = mapCallStatus(callState),
       connectTimeMillis = details.connectTimeMillis,
       simSlot = simManager.resolveSimSlot(details.accountHandle?.id, details.accountHandle),
-      isConference = details.hasProperty(Call.Details.PROPERTY_CONFERENCE),
       canHold = details.can(Call.Details.CAPABILITY_HOLD) || details.can(Call.Details.CAPABILITY_SUPPORT_HOLD),
       canMerge = details.can(Call.Details.CAPABILITY_MERGE_CONFERENCE) || call.conferenceableCalls.isNotEmpty(),
       availableAccounts = availableAccounts,
     )
+  }
+
+  @Suppress("DEPRECATION")
+  private fun extractAvailableAccounts(details: Call.Details): List<PhoneAccountHandle> {
+    val extras = details.intentExtras ?: return emptyList()
+    val direct = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      extras.getParcelableArrayList(Call.AVAILABLE_PHONE_ACCOUNTS, PhoneAccountHandle::class.java)
+    } else {
+      extras.getParcelableArrayList<PhoneAccountHandle>(Call.AVAILABLE_PHONE_ACCOUNTS)
+    }.orEmpty()
+    if (direct.isNotEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return direct
+    val suggestions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      extras.getParcelableArrayList(Call.EXTRA_SUGGESTED_PHONE_ACCOUNTS, PhoneAccountSuggestion::class.java)
+    } else {
+      extras.getParcelableArrayList<PhoneAccountSuggestion>(Call.EXTRA_SUGGESTED_PHONE_ACCOUNTS)
+    }.orEmpty()
+    return suggestions.mapNotNull { it.phoneAccountHandle }
   }
 
   private fun mapCallStatus(state: Int): CallStatus = when (state) {
@@ -507,12 +537,15 @@ class CallController @Inject constructor(
   private fun isRingingState(state: Int): Boolean =
     state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
 
-  private fun isCallIgnored(callId: Int, call: Call): Boolean =
-    InCallVisibilityPolicy.shouldHideRingingCall(
+  private fun isCallIgnored(callId: Int, call: Call): Boolean {
+    val state = callStateOf(call)
+    return InCallVisibilityPolicy.shouldHideIgnoredCall(
       callId = callId,
-      isRinging = isRingingState(callStateOf(call)),
+      isRinging = isRingingState(state),
+      isDisconnectingOrDisconnected = state == Call.STATE_DISCONNECTING || state == Call.STATE_DISCONNECTED,
       ignoredCallIds = ignoredCallIds,
     )
+  }
 
   private fun visibleTelecomCalls(): List<Pair<Int, Call>> =
     activeCalls.entries

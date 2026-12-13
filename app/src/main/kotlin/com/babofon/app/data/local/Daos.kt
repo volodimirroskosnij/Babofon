@@ -48,6 +48,7 @@ interface ContactCacheDao {
     """
     SELECT * FROM contacts_cache
     WHERE contact_id NOT IN (SELECT contact_id FROM blocked_contacts)
+      AND primary_phone != ''
       AND (normalized_phones LIKE :digitLike ESCAPE '\' OR t9_digits LIKE :digitLike ESCAPE '\')
     ORDER BY is_favorite DESC, sort_key ASC
     LIMIT 25

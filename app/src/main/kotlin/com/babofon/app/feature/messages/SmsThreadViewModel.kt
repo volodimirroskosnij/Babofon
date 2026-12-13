@@ -95,6 +95,8 @@ class SmsThreadViewModel @Inject constructor(
   private val _activeSims = MutableStateFlow<List<SimSlotInfo>>(emptyList())
   private val retryingIds = HashSet<Long>()
   private var lastPersistedDraft: String = ""
+  private var isSendingMessage = false
+  private var isDeleted = false
 
   /** Synchronous Compose snapshot state so rapid typing never races with async flows. */
   var draftText by mutableStateOf(initialBody)
@@ -186,6 +188,49 @@ class SmsThreadViewModel @Inject constructor(
     blocklistRepository.ensureKeysObserverStarted()
     initializeThread()
     observeDraftPersistence()
+    observePendingThreadCreation()
+  }
+
+  fun syncRouteArgs(threadId: Long, address: String, body: String) {
+    val curTid = _threadId.value
+    val curAddr = _address.value
+    val targetAddr = address.trim()
+    val sameThread = (threadId > 0L && curTid == threadId) ||
+      (threadId <= 0L && curTid <= 0L && targetAddr.equals(curAddr, ignoreCase = true))
+    if (sameThread) {
+      if (body.isNotBlank() && draftText.isBlank()) {
+        onDraftChange(body)
+      }
+      return
+    }
+    isDeleted = false
+    isSendingMessage = false
+    lastPersistedDraft = ""
+    _threadId.value = threadId
+    _address.value = address
+    draftText = body
+    _draftText.value = body
+    viewModelScope.launch {
+      loadThreadMetadataAndMarkRead(targetThreadId = threadId, initialAddressArg = address, initialBodyArg = body)
+    }
+  }
+
+  private fun observePendingThreadCreation() {
+    viewModelScope.launch {
+      smsRepository.observeSmsChanges().collect {
+        val currentTid = _threadId.value
+        val addr = _address.value.trim()
+        if (currentTid <= 0L && addr.isNotBlank()) {
+          val resolvedTid = smsRepository.findThreadIdByAddress(addr) ?: -1L
+          if (resolvedTid > 0L) {
+            _threadId.value = resolvedTid
+            notificationManager.setThreadActive(resolvedTid, addr, true)
+            smsRepository.markThreadRead(resolvedTid)
+            notificationManager.cancelForThread(resolvedTid, addr)
+          }
+        }
+      }
+    }
   }
 
   @OptIn(FlowPreview::class)
@@ -206,42 +251,51 @@ class SmsThreadViewModel @Inject constructor(
 
   private fun initializeThread() {
     viewModelScope.launch {
-      var addr = initialAddress
-      var tid = initialThreadId
-      if (addr.isBlank() && tid > 0L) {
-        addr = smsRepository.findThreadAddress(tid).orEmpty()
-        _address.value = addr
-      }
-      if (tid <= 0L && addr.isNotBlank()) {
-        tid = smsRepository.findThreadIdByAddress(addr) ?: -1L
-        if (tid > 0L) {
-          _threadId.value = tid
-        }
-      }
+      loadThreadMetadataAndMarkRead(initialThreadId, initialAddress, initialBody)
+    }
+  }
 
-      if (tid > 0L && initialBody.isBlank()) {
-        val savedDraft = smsRepository.getThreadMeta(tid)?.draftText.orEmpty()
-        lastPersistedDraft = savedDraft
-        if (savedDraft.isNotEmpty() && draftText.isEmpty()) {
-          draftText = savedDraft
-          _draftText.value = savedDraft
-        }
-      }
-
-      val prefs = appPreferences.settingsFlow.first()
-      val sims = simManager.getActiveSimsAsync()
-      _activeSims.value = sims
-      val defaultSlot = sims.firstOrNull()?.slotNumber ?: 1
-      _selectedSimSlot.value = when (prefs.defaultSim) {
-        DefaultSimPreference.SIM_2 -> sims.firstOrNull { it.slotNumber == 2 }?.slotNumber ?: defaultSlot
-        DefaultSimPreference.SIM_1 -> sims.firstOrNull { it.slotNumber == 1 }?.slotNumber ?: defaultSlot
-        DefaultSimPreference.ASK -> defaultSlot
-      }
-
+  private suspend fun loadThreadMetadataAndMarkRead(
+    targetThreadId: Long,
+    initialAddressArg: String,
+    initialBodyArg: String,
+  ) {
+    var addr = initialAddressArg
+    var tid = targetThreadId
+    if (addr.isBlank() && tid > 0L) {
+      addr = smsRepository.findThreadAddress(tid).orEmpty()
+      _address.value = addr
+    }
+    if (tid <= 0L && addr.isNotBlank()) {
+      tid = smsRepository.findThreadIdByAddress(addr) ?: -1L
       if (tid > 0L) {
-        smsRepository.markThreadRead(tid)
-        notificationManager.cancelForThread(tid, addr)
+        _threadId.value = tid
       }
+    }
+
+    if (tid > 0L && initialBodyArg.isBlank()) {
+      val savedDraft = smsRepository.getThreadMeta(tid)?.draftText.orEmpty()
+      lastPersistedDraft = savedDraft
+      if (savedDraft.isNotEmpty() && draftText.isEmpty()) {
+        draftText = savedDraft
+        _draftText.value = savedDraft
+      }
+    }
+
+    val prefs = appPreferences.settingsFlow.first()
+    val sims = simManager.getActiveSimsAsync()
+    _activeSims.value = sims
+    val defaultSlot = sims.firstOrNull()?.slotNumber ?: 1
+    _selectedSimSlot.value = when (prefs.defaultSim) {
+      DefaultSimPreference.SIM_2 -> sims.firstOrNull { it.slotNumber == 2 }?.slotNumber ?: defaultSlot
+      DefaultSimPreference.SIM_1 -> sims.firstOrNull { it.slotNumber == 1 }?.slotNumber ?: defaultSlot
+      DefaultSimPreference.ASK -> defaultSlot
+    }
+
+    if (tid > 0L) {
+      notificationManager.setThreadActive(tid, addr, true)
+      smsRepository.markThreadRead(tid)
+      notificationManager.cancelForThread(tid, addr)
     }
   }
 
@@ -257,14 +311,14 @@ class SmsThreadViewModel @Inject constructor(
   }
 
   fun setThreadActive(active: Boolean) {
-    notificationManager.setThreadActive(_threadId.value, active)
+    notificationManager.setThreadActive(_threadId.value, _address.value, active)
   }
 
   override fun onCleared() {
-    notificationManager.setThreadActive(_threadId.value, false)
+    notificationManager.setThreadActive(_threadId.value, _address.value, false)
     val tid = _threadId.value
     val pendingDraft = draftText
-    if (tid > 0L && pendingDraft != lastPersistedDraft) {
+    if (!isDeleted && tid > 0L && pendingDraft != lastPersistedDraft) {
       CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
         smsRepository.setDraftText(tid, pendingDraft)
       }
@@ -291,38 +345,44 @@ class SmsThreadViewModel @Inject constructor(
   }
 
   fun sendMessage(onResultError: (Boolean) -> Unit = {}) {
+    if (isSendingMessage) return
     val body = draftText.trim()
     val addr = _address.value.trim()
     if (body.isEmpty() || addr.isEmpty() || SmsSenderClassifier.isReadOnlySender(addr)) return
 
+    isSendingMessage = true
     viewModelScope.launch {
-      val sims = _activeSims.value.ifEmpty {
-        simManager.getActiveSimsAsync().also { _activeSims.value = it }
-      }
-      val slot = uiState.value.selectedSimSlot
-      val subId = sims.firstOrNull { it.slotNumber == slot }?.subscriptionId
-        ?: sims.firstOrNull()?.subscriptionId
+      try {
+        val sims = _activeSims.value.ifEmpty {
+          simManager.getActiveSimsAsync().also { _activeSims.value = it }
+        }
+        val slot = uiState.value.selectedSimSlot
+        val subId = sims.firstOrNull { it.slotNumber == slot }?.subscriptionId
+          ?: sims.firstOrNull()?.subscriptionId
 
-      when (smsSender.sendSms(addr, body, subId)) {
-        is SmsSendResult.Sent -> {
-          if (draftText.trim() == body) {
-            draftText = ""
-            _draftText.value = ""
-          }
-          val tid = if (_threadId.value > 0L) {
-            _threadId.value
-          } else {
-            smsRepository.getOrCreateThreadId(addr).also { newTid ->
-              if (newTid > 0L) _threadId.value = newTid
+        when (smsSender.sendSms(addr, body, subId)) {
+          is SmsSendResult.Sent -> {
+            if (draftText.trim() == body) {
+              draftText = ""
+              _draftText.value = ""
+            }
+            val tid = if (_threadId.value > 0L) {
+              _threadId.value
+            } else {
+              smsRepository.getOrCreateThreadId(addr).also { newTid ->
+                if (newTid > 0L) _threadId.value = newTid
+              }
+            }
+            if (tid > 0L) {
+              smsRepository.setDraftText(tid, "")
+              lastPersistedDraft = ""
             }
           }
-          if (tid > 0L) {
-            smsRepository.setDraftText(tid, "")
-            lastPersistedDraft = ""
-          }
+          SmsSendResult.DefaultRoleRequired -> onResultError(true)
+          SmsSendResult.Failed -> onResultError(false)
         }
-        SmsSendResult.DefaultRoleRequired -> onResultError(true)
-        SmsSendResult.Failed -> onResultError(false)
+      } finally {
+        isSendingMessage = false
       }
     }
   }
@@ -372,6 +432,8 @@ class SmsThreadViewModel @Inject constructor(
 
   fun deleteThread(onDeleted: () -> Unit) {
     val tid = _threadId.value
+    isDeleted = true
+    lastPersistedDraft = draftText
     if (tid <= 0L) {
       onDeleted()
       return

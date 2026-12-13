@@ -2,9 +2,12 @@ package com.babofon.app.ui.theme
 
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import com.babofon.app.core.model.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,5 +105,39 @@ class ThemePackRegistryTest {
     assertEquals("Новий рік", ThemePackRegistry.resolveActivePackTitle("new_year", remote, "Стандартна", true))
     assertEquals("New Year", ThemePackRegistry.resolveActivePackTitle("new_year", remote, "Standard", false))
     assertEquals("Standard", ThemePackRegistry.resolveActivePackTitle("missing", remote, "Standard", false))
+  }
+
+  @Test
+  fun parseRemoteManifestOrNull_rejectsMalformedJsonAndMissingThemesArray() {
+    assertNull(ThemePackRegistry.parseRemoteManifestOrNull("<html>error</html>"))
+    assertNull(ThemePackRegistry.parseRemoteManifestOrNull("""{"changelogEn":"Hi"}"""))
+    assertEquals(
+      0,
+      ThemePackRegistry.parseRemoteManifestOrNull("""{"themes":[{"id":"p1","descriptionUk":null}]}""")?.packs?.first()?.descriptionUk?.length,
+    )
+  }
+
+  @Test
+  fun resolve_derivesNonRedContainersForNonNewYearRemotePacks() {
+    val remote = ThemePackRegistry.parseRemotePacks(
+      """
+      {
+        "themes": [
+          {
+            "id": "frost_emerald",
+            "primaryLight": "#146C52",
+            "primaryDark": "#76DFB8",
+            "secondaryLight": "#B7242A",
+            "secondaryDark": "#FF8884",
+            "backgroundDark": "#091815",
+            "surfaceVariantDark": "#122A25"
+          }
+        ]
+      }
+      """.trimIndent(),
+    )
+    val resolved = ThemePackRegistry.resolve("frost_emerald", remote, lightColorScheme(), darkColorScheme())
+    assertNotEquals(NewYearDarkColorScheme.primaryContainer, resolved.darkScheme.primaryContainer)
+    assertNotEquals(Color(0xFF56060C), resolved.darkScheme.onPrimary)
   }
 }

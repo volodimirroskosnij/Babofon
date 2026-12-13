@@ -58,6 +58,8 @@ import kotlinx.coroutines.launch
 fun BabofonNavHost(
   startAtOnboarding: Boolean,
   initialTab: MainTab = MainTab.PHONE,
+  externalTab: MainTab? = null,
+  onExternalTabConsumed: () -> Unit = {},
   externalDialNumber: String? = null,
   onExternalDialConsumed: () -> Unit = {},
   externalSmsLaunch: ExternalSmsLaunch? = null,
@@ -77,11 +79,12 @@ fun BabofonNavHost(
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
 
-  LaunchedEffect(Unit) {
-    mainAppViewModel.checkAppUpdateChangelog(
-      startAtOnboarding = startAtOnboarding,
-      fallbackSummary = fallbackWhatsNew,
-    )
+  LaunchedEffect(isOnboardingDone) {
+    if (isOnboardingDone) {
+      mainAppViewModel.checkAppUpdateChangelog(
+        fallbackSummary = fallbackWhatsNew,
+      )
+    }
   }
 
   val safePopBackStack: () -> Unit = {
@@ -103,15 +106,26 @@ fun BabofonNavHost(
   }
 
   LaunchedEffect(externalSmsLaunch, isOnboardingDone) {
-    if (isOnboardingDone && externalSmsLaunch != null) {
-      navController.navigate(
-        AppRoute.SmsThread.createRoute(
-          threadId = externalSmsLaunch.threadId,
-          address = externalSmsLaunch.address,
-          body = externalSmsLaunch.body,
-        ),
-      ) {
-        launchSingleTop = true
+    val sms = externalSmsLaunch
+    if (isOnboardingDone && sms != null) {
+      if (sms.threadId <= 0L && sms.address.isBlank()) {
+        if (smsComposeWarningEnabled) {
+          showNewMessageWarning = true
+        } else {
+          navController.navigate(AppRoute.NewMessage.route) {
+            launchSingleTop = true
+          }
+        }
+      } else {
+        navController.navigate(
+          AppRoute.SmsThread.createRoute(
+            threadId = sms.threadId,
+            address = sms.address,
+            body = sms.body,
+          ),
+        ) {
+          launchSingleTop = true
+        }
       }
       onExternalSmsConsumed()
     }
@@ -149,6 +163,8 @@ fun BabofonNavHost(
       composable(AppRoute.MainTabs.route) {
         MainTabsShell(
           initialTab = initialTab,
+          externalTab = externalTab,
+          onExternalTabConsumed = onExternalTabConsumed,
           prefilledDialNumber = externalDialNumber,
           onPrefilledDialConsumed = onExternalDialConsumed,
           snackbarHostState = snackbarHostState,
@@ -248,12 +264,17 @@ fun BabofonNavHost(
             defaultValue = false
           },
         ),
-      ) {
+      ) { backStackEntry ->
+        val args = backStackEntry.arguments
         SmsThreadScreen(
           onBackClick = safePopBackStack,
           onDialNumber = { number -> mainAppViewModel.placeCall(number, null) },
           onOpenContact = { contactId -> navController.navigate(AppRoute.ContactDetail.createRoute(contactId)) },
           onSaveContact = { number -> navController.navigate(AppRoute.ContactCreate.createRoute(number)) },
+          routeThreadId = args?.getLong("threadId") ?: -1L,
+          routeAddress = args?.getString("address").orEmpty(),
+          routeBody = args?.getString("body").orEmpty(),
+          routeConfirmed = args?.getBoolean("confirmed") ?: false,
           onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
           snackbarHostState = snackbarHostState,
         )
@@ -313,6 +334,8 @@ fun BabofonNavHost(
 @Composable
 private fun MainTabsShell(
   initialTab: MainTab,
+  externalTab: MainTab?,
+  onExternalTabConsumed: () -> Unit,
   prefilledDialNumber: String?,
   onPrefilledDialConsumed: () -> Unit,
   snackbarHostState: SnackbarHostState,
@@ -326,6 +349,13 @@ private fun MainTabsShell(
   var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
   val saveableStateHolder = rememberSaveableStateHolder()
   val scope = rememberCoroutineScope()
+
+  LaunchedEffect(externalTab) {
+    if (externalTab != null) {
+      selectedTab = externalTab
+      onExternalTabConsumed()
+    }
+  }
 
   LaunchedEffect(prefilledDialNumber) {
     if (prefilledDialNumber != null) {
@@ -343,7 +373,7 @@ private fun MainTabsShell(
           icon = {
             Icon(
               painter = painterResource(
-                if (selectedTab == MainTab.PHONE) R.drawable.ic_phone else R.drawable.ic_phone_outlined,
+                if (selectedTab == MainTab.PHONE) R.drawable.ic_call else R.drawable.ic_phone_outlined,
               ),
               contentDescription = null,
             )

@@ -177,7 +177,8 @@ fun ContactDetailScreen(
     },
   ) { innerPadding ->
     when {
-      uiState.isLoading && detail == null -> {
+      (uiState.isLoading && detail == null) ||
+        (detail != null && enlargedContactPhoto == null) -> {
         Box(
           modifier = Modifier
             .fillMaxSize()
@@ -204,7 +205,7 @@ fun ContactDetailScreen(
       else -> {
         ContactDetailContent(
           detail = detail,
-          enlargedContactPhoto = enlargedContactPhoto,
+          enlargedContactPhoto = enlargedContactPhoto == true,
           onCallNumber = onCallNumber,
           onSmsNumber = onSmsNumber,
           onShowMessage = onShowMessage,
