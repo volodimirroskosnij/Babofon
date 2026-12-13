@@ -17,24 +17,6 @@
       "tertiary": "#F4C55E",
       "usesNewYearLogo": true,
       "isFestive": true
-    },
-    {
-      "id": "winter_midnight",
-      "titleEn": "Winter Midnight",
-      "titleUk": "Зимова ніч",
-      "descriptionEn": "Deep sapphire winter palette with warm gold accents",
-      "descriptionUk": "Глибока сапфірова зимова палітра із золотими акцентами",
-      "primaryLight": "#1D4E89",
-      "primaryDark": "#89C2FF",
-      "secondaryLight": "#8A5A19",
-      "secondaryDark": "#F4C55E",
-      "backgroundLight": "#F2F7FD",
-      "backgroundDark": "#070F1B",
-      "surfaceVariantLight": "#DCE8F7",
-      "surfaceVariantDark": "#122136",
-      "tertiary": "#F4C55E",
-      "usesNewYearLogo": true,
-      "isFestive": true
     }
   ]
 }
