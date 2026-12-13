@@ -22,14 +22,29 @@ Private Android Phone, Contacts, and SMS app (`com.babofon.app`, Android 8.0+ / 
 - `app/src/main/kotlin/com/babofon/app/ui/theme/` — Material 3 schemes, remote theme packs registry, lifecycle-aware snow & garland effects
 - `app/src/main/res/` — bilingual strings (`values/`, `values-uk/`), adaptive launcher & custom vector icons
 - `art/` — standalone 1:1 SVG source icons
-- `docs/github_updates/` — example versionless `themes/manifest.json` template
+- `themes/manifest.json` — live remote theme packs synced by the app from GitHub
+- `docs/github_updates/` — example `themes/manifest.json` template
+- `.github/workflows/` — Android CI (`ci.yml`) and signed Release APK publisher (`release.yml`)
 
 ## Build & Verify
 
 ```bash
-./gradlew clean testDebugUnitTest assembleDebug assembleRelease lintDebug --offline
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home \
+  ./gradlew clean testDebugUnitTest assembleDebug assembleRelease lintDebug --offline
 ```
 
 Outputs:
 - Release R8 APK: `app/build/outputs/apk/release/app-release.apk`
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
+
+## GitHub Actions & Signed Releases
+
+Repository: `https://github.com/volodimirroskosnij/Babofon`
+
+- **CI (`ci.yml`)**: runs on pushes and PRs to `main` (`themes/manifest.json` validation, unit tests, `lintDebug`, `assembleDebug`).
+- **Release (`release.yml`)**: triggers on version tags `v*` (e.g. `v0.1.0`, `v0.2.0`) or `workflow_dispatch`, builds a signed release APK with `.sha256`, and publishes it to GitHub Releases.
+  - Required GitHub repository secrets (**Settings → Secrets and variables → Actions**):
+    - `ANDROID_KEYSTORE_BASE64` — `base64 -i signing/saturn-release.jks | pbcopy`
+    - `ANDROID_KEYSTORE_PASSWORD`
+    - `ANDROID_KEY_ALIAS` (`saturn_release`)
+    - `ANDROID_KEY_PASSWORD`

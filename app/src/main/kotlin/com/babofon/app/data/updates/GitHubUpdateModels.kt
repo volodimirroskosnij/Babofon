@@ -3,7 +3,7 @@ package com.babofon.app.data.updates
 import androidx.compose.runtime.Immutable
 import org.json.JSONObject
 
-const val DEFAULT_GITHUB_REPO = "https://github.com/volodimirroskosnij/Babofon"
+const val DEFAULT_GITHUB_REPO = "volodimirroskosnij/Babofon"
 const val DEFAULT_GITHUB_URL = "https://github.com/$DEFAULT_GITHUB_REPO"
 
 @Immutable

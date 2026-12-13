@@ -67,6 +67,8 @@ class GitHubUpdateCodecTest {
 
   @Test
   fun repoValidationAndShaExtraction_workCorrectly() {
+    assertTrue(GitHubUpdateCodec.isValidRepoSlug(DEFAULT_GITHUB_REPO))
+    assertEquals("https://github.com/$DEFAULT_GITHUB_REPO", DEFAULT_GITHUB_URL)
     assertTrue(GitHubUpdateCodec.isValidRepoSlug("babofon/babofon"))
     assertFalse(GitHubUpdateCodec.isValidRepoSlug("https://github.com/a/b"))
     assertFalse(GitHubUpdateCodec.isValidRepoSlug("../evil"))

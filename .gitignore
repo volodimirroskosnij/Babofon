@@ -2,6 +2,7 @@
 .kotlin/
 build/
 app/build/
+app/release/
 out/
 local.properties
 .idea/
@@ -14,6 +15,7 @@ captures/
 *.jks
 *.keystore
 *.p12
+*.orig
 keystore.properties
 signing/
 .DS_Store

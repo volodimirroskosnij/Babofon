@@ -17,8 +17,8 @@ android {
     applicationId = "com.babofon.app"
     minSdk = 26
     targetSdk = 33
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 1
+    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.1.0"
   }
 
   val keystorePropsFile = rootProject.file("keystore.properties")
