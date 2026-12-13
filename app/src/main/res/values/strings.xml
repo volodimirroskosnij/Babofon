@@ -132,6 +132,7 @@
     <string name="call_status_disconnected">Call ended</string>
     <string name="call_status_select_sim">Select SIM</string>
     <string name="call_action_answer">Answer</string>
+    <string name="call_action_ignore">Ignore</string>
     <string name="call_action_decline">Decline</string>
     <string name="call_action_hangup">End call</string>
     <string name="call_action_mute">Mute</string>

@@ -48,6 +48,7 @@ class CallController @Inject constructor(
   private val activeCalls = LinkedHashMap<Int, Call>()
   private val callbacks = HashMap<Int, Call.Callback>()
   private val contactOverrides = ConcurrentHashMap<Int, Pair<String, String?>>()
+  private val ignoredCallIds = HashSet<Int>()
 
   private var inCallService: InCallService? = null
 
@@ -78,6 +79,7 @@ class CallController @Inject constructor(
         callbacks.clear()
         activeCalls.clear()
         contactOverrides.clear()
+        ignoredCallIds.clear()
         _uiState.value = InCallUiState()
         notificationManager.cancelIncomingNotification()
         runCatching { service.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE) }
@@ -94,7 +96,14 @@ class CallController @Inject constructor(
 
       val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
+          val wasIgnored = ignoredCallIds.contains(callId)
+          if (!isRingingState(state)) {
+            ignoredCallIds.remove(callId)
+          }
           publishState()
+          if (wasIgnored && (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING)) {
+            launchInCallActivity(showDialpad = false)
+          }
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
@@ -118,7 +127,9 @@ class CallController @Inject constructor(
       call.registerCallback(callback)
       resolveCallerInfo(callId, call)
       publishState()
-      launchInCallActivity(showDialpad = false)
+      if (_uiState.value.calls.isNotEmpty()) {
+        launchInCallActivity(showDialpad = false)
+      }
     }
   }
 
@@ -170,14 +181,36 @@ class CallController @Inject constructor(
 
   fun answerRingingCall() {
     runOnMain {
-      val ringing = activeCalls.values.firstOrNull { callStateOf(it) == Call.STATE_RINGING } ?: return@runOnMain
+      val ringing = visibleTelecomCalls().firstOrNull { isRingingState(callStateOf(it.second)) }?.second ?: return@runOnMain
       ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
+    }
+  }
+
+  /** Silences and hides the incoming call locally without rejecting it on the network. */
+  @SuppressLint("MissingPermission")
+  fun ignoreRingingCall(callId: Int = -1) {
+    runOnMain {
+      val ringing = if (callId > 0) {
+        activeCalls[callId]?.takeIf { isRingingState(callStateOf(it)) }
+      } else {
+        null
+      } ?: visibleTelecomCalls().firstOrNull { isRingingState(callStateOf(it.second)) }?.second
+        ?: activeCalls.values.firstOrNull { isRingingState(callStateOf(it)) }
+        ?: return@runOnMain
+
+      val targetId = callIds[ringing] ?: return@runOnMain
+      ignoredCallIds.add(targetId)
+      runCatching {
+        context.getSystemService(TelecomManager::class.java)?.silenceRinger()
+      }
+      notificationManager.cancelIncomingNotification()
+      publishState(dismissIfEmpty = true)
     }
   }
 
   fun declineRingingCall() {
     runOnMain {
-      val ringing = activeCalls.values.firstOrNull { callStateOf(it) == Call.STATE_RINGING } ?: return@runOnMain
+      val ringing = visibleTelecomCalls().firstOrNull { isRingingState(callStateOf(it.second)) }?.second ?: return@runOnMain
       ringing.reject(false, null)
     }
   }
@@ -195,11 +228,12 @@ class CallController @Inject constructor(
 
   fun disconnectOngoingOrPrimaryCall() {
     runOnMain {
-      val target = rootCalls().firstOrNull {
+      val visible = visibleTelecomCalls().map { it.second }
+      val target = visible.firstOrNull {
         val st = callStateOf(it)
-        st != Call.STATE_RINGING && st != Call.STATE_DISCONNECTED
+        !isRingingState(st) && st != Call.STATE_DISCONNECTED
       } ?: pickPrimaryTelecomCall() ?: return@runOnMain
-      if (callStateOf(target) == Call.STATE_RINGING) {
+      if (isRingingState(callStateOf(target))) {
         target.reject(false, null)
       } else {
         target.disconnect()
@@ -275,7 +309,7 @@ class CallController @Inject constructor(
       val target = primary?.takeIf {
         val st = callStateOf(it)
         st == Call.STATE_ACTIVE || st == Call.STATE_HOLDING
-      } ?: rootCalls().firstOrNull {
+      } ?: visibleTelecomCalls().map { it.second }.firstOrNull {
         val st = callStateOf(it)
         st == Call.STATE_ACTIVE || st == Call.STATE_HOLDING
       } ?: return@runOnMain
@@ -289,9 +323,9 @@ class CallController @Inject constructor(
 
   fun swapCalls() {
     runOnMain {
-      val calls = rootCalls()
+      val calls = visibleTelecomCalls().map { it.second }
       val primary = pickPrimaryTelecomCall()
-      val ringing = calls.firstOrNull { callStateOf(it) == Call.STATE_RINGING }
+      val ringing = calls.firstOrNull { isRingingState(callStateOf(it)) }
       val holding = calls.firstOrNull { it !== primary && callStateOf(it) == Call.STATE_HOLDING }
         ?: calls.firstOrNull { callStateOf(it) == Call.STATE_HOLDING }
       val active = calls.firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
@@ -311,7 +345,7 @@ class CallController @Inject constructor(
         return@runOnMain
       }
       val other = primary.conferenceableCalls.firstOrNull()
-        ?: rootCalls().firstOrNull { it !== primary && callStateOf(it) != Call.STATE_DISCONNECTED }
+        ?: visibleTelecomCalls().map { it.second }.firstOrNull { it !== primary && callStateOf(it) != Call.STATE_DISCONNECTED }
         ?: return@runOnMain
       primary.conference(other)
     }
@@ -325,7 +359,7 @@ class CallController @Inject constructor(
 
   fun startDtmfTone(digit: Char) {
     runOnMain {
-      val active = rootCalls().firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
+      val active = visibleTelecomCalls().map { it.second }.firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
         ?: pickPrimaryTelecomCall()
         ?: return@runOnMain
       active.playDtmfTone(digit)
@@ -334,7 +368,7 @@ class CallController @Inject constructor(
 
   fun stopDtmfTone() {
     runOnMain {
-      val active = rootCalls().firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
+      val active = visibleTelecomCalls().map { it.second }.firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
         ?: pickPrimaryTelecomCall()
         ?: return@runOnMain
       active.stopDtmfTone()
@@ -343,7 +377,7 @@ class CallController @Inject constructor(
 
   fun openInCallScreen(showDialpad: Boolean = false) {
     runOnMain {
-      if (rootCalls().isNotEmpty()) {
+      if (_uiState.value.calls.isNotEmpty()) {
         launchInCallActivity(showDialpad = showDialpad)
       }
     }
@@ -354,6 +388,7 @@ class CallController @Inject constructor(
     callbacks.remove(callId)?.let { runCatching { call.unregisterCallback(it) } }
     activeCalls.remove(callId)
     contactOverrides.remove(callId)
+    ignoredCallIds.remove(callId)
     publishState()
   }
 
@@ -375,11 +410,18 @@ class CallController @Inject constructor(
     }
   }
 
-  private fun publishState() {
-    val mapped = activeCalls.entries
-      .filter { (_, call) -> call.parent == null }
-      .map { (callId, call) -> mapCallToUi(callId, call) }
-    _uiState.update { it.copy(calls = mapped) }
+  private fun publishState(dismissIfEmpty: Boolean = false) {
+    val mapped = visibleTelecomCalls().map { (callId, call) -> mapCallToUi(callId, call) }
+    _uiState.update { prev ->
+      prev.copy(
+        calls = mapped,
+        dismissUiSeq = InCallVisibilityPolicy.nextDismissUiSeq(
+          currentSeq = prev.dismissUiSeq,
+          dismissIfEmpty = dismissIfEmpty,
+          visibleCallsEmpty = mapped.isEmpty(),
+        ),
+      )
+    }
     refreshNotifications()
   }
 
@@ -462,7 +504,20 @@ class CallController @Inject constructor(
     else -> CallStatus.DIALING
   }
 
-  private fun rootCalls(): List<Call> = activeCalls.values.filter { it.parent == null }
+  private fun isRingingState(state: Int): Boolean =
+    state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
+
+  private fun isCallIgnored(callId: Int, call: Call): Boolean =
+    InCallVisibilityPolicy.shouldHideRingingCall(
+      callId = callId,
+      isRinging = isRingingState(callStateOf(call)),
+      ignoredCallIds = ignoredCallIds,
+    )
+
+  private fun visibleTelecomCalls(): List<Pair<Int, Call>> =
+    activeCalls.entries
+      .filter { (callId, call) -> call.parent == null && !isCallIgnored(callId, call) }
+      .map { it.key to it.value }
 
   private fun callStateOf(call: Call): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -473,8 +528,8 @@ class CallController @Inject constructor(
     }
 
   private fun pickPrimaryTelecomCall(): Call? {
-    val calls = rootCalls()
-    return calls.firstOrNull { callStateOf(it) == Call.STATE_RINGING }
+    val calls = visibleTelecomCalls().map { it.second }
+    return calls.firstOrNull { isRingingState(callStateOf(it)) }
       ?: calls.firstOrNull { callStateOf(it) == Call.STATE_SELECT_PHONE_ACCOUNT }
       ?: calls.firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
       ?: calls.firstOrNull { callStateOf(it) == Call.STATE_DIALING }

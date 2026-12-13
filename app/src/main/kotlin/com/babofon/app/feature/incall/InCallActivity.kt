@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,11 +55,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,11 +131,22 @@ class InCallActivity : ComponentActivity() {
       val settledSettings by appPreferences.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
       val remotePacks by gitHubUpdateRepository.remoteThemePacks.collectAsStateWithLifecycle()
 
+      val initialDismissSeq = remember { uiState.dismissUiSeq }
+      var suppressedEndScreen by remember { mutableStateOf(false) }
+
+      LaunchedEffect(uiState.dismissUiSeq, uiState.calls) {
+        if (uiState.calls.isEmpty() && uiState.dismissUiSeq > initialDismissSeq) {
+          suppressedEndScreen = true
+          finish()
+        }
+      }
+
       var hadCall by remember { mutableStateOf(false) }
-      LaunchedEffect(uiState.calls) {
+      LaunchedEffect(uiState.calls, uiState.dismissUiSeq) {
         if (uiState.calls.isNotEmpty()) {
           hadCall = true
-        } else {
+          suppressedEndScreen = false
+        } else if (uiState.dismissUiSeq <= initialDismissSeq) {
           delay(if (hadCall) 350L else 1200L)
           if (callController.uiState.value.calls.isEmpty()) {
             finish()
@@ -163,10 +177,12 @@ class InCallActivity : ComponentActivity() {
       ) {
         InCallScreen(
           uiState = uiState,
+          suppressedEndScreen = suppressedEndScreen || (uiState.calls.isEmpty() && uiState.dismissUiSeq > initialDismissSeq),
           enlargedContactPhoto = settings.enlargedContactPhoto,
           initialShowKeypad = requestedShowDialpad,
           onDialpadHandled = { requestedShowDialpad = false },
           onAnswer = callController::answerRingingCall,
+          onIgnore = { callController.ignoreRingingCall(uiState.primaryCall?.callId ?: -1) },
           onDecline = callController::declineRingingCall,
           onHangup = callController::disconnectPrimaryCall,
           onHangupSecondary = callController::disconnectCall,
@@ -255,10 +271,12 @@ class InCallActivity : ComponentActivity() {
 @Composable
 private fun InCallScreen(
   uiState: InCallUiState,
+  suppressedEndScreen: Boolean,
   enlargedContactPhoto: Boolean,
   initialShowKeypad: Boolean,
   onDialpadHandled: () -> Unit,
   onAnswer: () -> Unit,
+  onIgnore: () -> Unit,
   onDecline: () -> Unit,
   onHangup: () -> Unit,
   onHangupSecondary: (Int) -> Unit,
@@ -327,11 +345,15 @@ private fun InCallScreen(
     color = MaterialTheme.colorScheme.background,
   ) {
     if (primary == null) {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-          text = stringResource(R.string.call_status_disconnected),
-          style = MaterialTheme.typography.titleLarge,
-        )
+      if (suppressedEndScreen) {
+        Box(modifier = Modifier.fillMaxSize())
+      } else {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Text(
+            text = stringResource(R.string.call_status_disconnected),
+            style = MaterialTheme.typography.titleLarge,
+          )
+        }
       }
       return@Surface
     }
@@ -461,39 +483,33 @@ private fun InCallScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Button(
-                onClick = onDecline,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.size(72.dp),
-              ) {
-                Icon(
-                  painter = painterResource(R.drawable.ic_call_end),
-                  contentDescription = stringResource(R.string.call_action_decline),
-                  modifier = Modifier.size(30.dp),
-                )
-              }
-              Spacer(Modifier.height(8.dp))
-              Text(stringResource(R.string.call_action_decline), style = MaterialTheme.typography.labelLarge)
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Button(
-                onClick = onAnswer,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.size(72.dp),
-              ) {
-                Icon(
-                  painter = painterResource(R.drawable.ic_call),
-                  contentDescription = stringResource(R.string.call_action_answer),
-                  modifier = Modifier.size(30.dp),
-                )
-              }
-              Spacer(Modifier.height(8.dp))
-              Text(stringResource(R.string.call_action_answer), style = MaterialTheme.typography.labelLarge)
-            }
+            IncomingActionButton(
+              onClick = onDecline,
+              iconRes = R.drawable.ic_call_end,
+              label = stringResource(R.string.call_action_decline),
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+              buttonSize = 68.dp,
+              iconSize = 28.dp,
+            )
+            IncomingActionButton(
+              onClick = onIgnore,
+              iconRes = R.drawable.ic_notifications_off,
+              label = stringResource(R.string.call_action_ignore),
+              containerColor = MaterialTheme.colorScheme.surfaceVariant,
+              contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              buttonSize = 60.dp,
+              iconSize = 24.dp,
+            )
+            IncomingActionButton(
+              onClick = onAnswer,
+              iconRes = R.drawable.ic_call,
+              label = stringResource(R.string.call_action_answer),
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+              buttonSize = 68.dp,
+              iconSize = 28.dp,
+            )
           }
         }
 
@@ -814,6 +830,47 @@ private fun ControlTile(
       color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun IncomingActionButton(
+  onClick: () -> Unit,
+  @DrawableRes iconRes: Int,
+  label: String,
+  containerColor: androidx.compose.ui.graphics.Color,
+  contentColor: androidx.compose.ui.graphics.Color,
+  buttonSize: Dp,
+  iconSize: Dp,
+) {
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = Modifier
+      .clip(RoundedCornerShape(18.dp))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 8.dp, vertical = 4.dp),
+  ) {
+    Surface(
+      shape = CircleShape,
+      color = containerColor,
+      contentColor = contentColor,
+      modifier = Modifier.size(buttonSize),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          painter = painterResource(iconRes),
+          contentDescription = label,
+          modifier = Modifier.size(iconSize),
+        )
+      }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      maxLines = 1,
+      softWrap = false,
     )
   }
 }

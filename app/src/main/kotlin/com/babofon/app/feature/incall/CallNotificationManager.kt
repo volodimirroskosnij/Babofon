@@ -60,6 +60,7 @@ class CallNotificationManager @Inject constructor(
     val fullScreenPending = fullScreenInCallPendingIntent()
     val answerPending = actionPendingIntent(CallActionReceiver.ACTION_ANSWER, 101, call.callId)
     val declinePending = actionPendingIntent(CallActionReceiver.ACTION_DECLINE, 102, call.callId)
+    val ignorePending = actionPendingIntent(CallActionReceiver.ACTION_IGNORE, 103, call.callId)
     val callerName = call.displayName.ifBlank { context.getString(R.string.call_unknown_number) }
     val caller = Person.Builder().setName(callerName).build()
 
@@ -71,10 +72,26 @@ class CallNotificationManager @Inject constructor(
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setOngoing(true)
+      .setOnlyAlertOnce(true)
       .setAutoCancel(false)
+      .addPerson(caller)
       .setContentIntent(fullScreenPending)
       .setFullScreenIntent(fullScreenPending, true)
-      .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, answerPending))
+      .addAction(
+        R.drawable.ic_call_end,
+        context.getString(R.string.call_action_decline),
+        declinePending,
+      )
+      .addAction(
+        R.drawable.ic_notifications_off,
+        context.getString(R.string.call_action_ignore),
+        ignorePending,
+      )
+      .addAction(
+        R.drawable.ic_call,
+        context.getString(R.string.call_action_answer),
+        answerPending,
+      )
       .build()
 
     nm.notify(INCOMING_NOTIFICATION_ID, notification)

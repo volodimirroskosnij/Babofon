@@ -60,6 +60,7 @@ data class CallAudioUi(
 data class InCallUiState(
   val calls: List<ActiveCallUi> = emptyList(),
   val audio: CallAudioUi = CallAudioUi(),
+  val dismissUiSeq: Long = 0L,
 ) {
   val primaryCall: ActiveCallUi?
     get() = calls.firstOrNull { it.status == CallStatus.RINGING }
@@ -77,6 +78,14 @@ data class InCallUiState(
 
   val hasActiveOrOngoingCall: Boolean
     get() = calls.any { it.status != CallStatus.DISCONNECTED }
+}
+
+object InCallVisibilityPolicy {
+  fun shouldHideRingingCall(callId: Int, isRinging: Boolean, ignoredCallIds: Set<Int>): Boolean =
+    isRinging && ignoredCallIds.contains(callId)
+
+  fun nextDismissUiSeq(currentSeq: Long, dismissIfEmpty: Boolean, visibleCallsEmpty: Boolean): Long =
+    if (dismissIfEmpty && visibleCallsEmpty) currentSeq + 1L else currentSeq
 }
 
 object CallDurationFormatter {

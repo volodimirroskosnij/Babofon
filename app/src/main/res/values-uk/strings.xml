@@ -132,6 +132,7 @@
     <string name="call_status_disconnected">Дзвінок завершено</string>
     <string name="call_status_select_sim">Оберіть SIM</string>
     <string name="call_action_answer">Відповісти</string>
+    <string name="call_action_ignore">Ігнорувати</string>
     <string name="call_action_decline">Відхилити</string>
     <string name="call_action_hangup">Завершити</string>
     <string name="call_action_mute">Мікрофон</string>
