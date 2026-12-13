@@ -118,8 +118,9 @@ class GitHubUpdateRepository @Inject constructor(
     }
     val branches = listOf("main", "master")
     var lastError: String? = null
+    val cacheBuster = System.currentTimeMillis()
     for (branch in branches) {
-      val manifestUrl = "https://raw.githubusercontent.com/$cleanRepo/$branch/themes/manifest.json"
+      val manifestUrl = "https://raw.githubusercontent.com/$cleanRepo/$branch/themes/manifest.json?cb=$cacheBuster"
       val res = fetchSmallText(manifestUrl, maxBytes = 512 * 1024, acceptHeader = "application/json")
       val raw = res.getOrNull()
       if (raw != null) {
@@ -215,8 +216,10 @@ class GitHubUpdateRepository @Inject constructor(
     val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
       connectTimeout = 10_000
       readTimeout = 15_000
+      useCaches = false
       instanceFollowRedirects = true
       setRequestProperty("Accept", acceptHeader)
+      setRequestProperty("Cache-Control", "no-cache")
       setRequestProperty("User-Agent", "Babofon-Android/${installedVersionName()}")
     }
     try {
