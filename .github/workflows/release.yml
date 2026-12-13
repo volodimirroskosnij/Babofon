@@ -110,11 +110,22 @@ jobs:
         run: |
           ASSET="dist/babofon-${TAG}.apk"
           SHA_FILE="dist/babofon-${TAG}.apk.sha256"
+          NOTES_FILE="docs/releases/${TAG}.md"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" "$SHA_FILE" --clobber
+            if [ -f "$NOTES_FILE" ]; then
+              gh release edit "$TAG" --notes-file "$NOTES_FILE"
+            fi
           else
-            gh release create "$TAG" "$ASSET" "$SHA_FILE" \
-              --target "$TARGET_SHA" \
-              --title "Babofon $TAG" \
-              --generate-notes
+            if [ -f "$NOTES_FILE" ]; then
+              gh release create "$TAG" "$ASSET" "$SHA_FILE" \
+                --target "$TARGET_SHA" \
+                --title "Babofon $TAG" \
+                --notes-file "$NOTES_FILE"
+            else
+              gh release create "$TAG" "$ASSET" "$SHA_FILE" \
+                --target "$TARGET_SHA" \
+                --title "Babofon $TAG" \
+                --generate-notes
+            fi
           fi
