@@ -62,6 +62,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.babofon.app.R
 import com.babofon.app.core.common.findActivity
+import com.babofon.app.core.designsystem.WhatsNewDialog
 import com.babofon.app.core.model.AppLanguage
 import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.ui.theme.BabofonBrandLogo
@@ -150,7 +151,6 @@ fun SettingsScreen(
               themePackId = settings.themePackId,
               remotePacks = remotePacks,
               defaultTitle = stringResource(R.string.theme_pack_default_title),
-              newYearTitle = stringResource(R.string.theme_pack_new_year_title),
               isUkrainian = updateState.isUkrainian,
             )
             Text(
@@ -442,13 +442,8 @@ fun SettingsScreen(
         }
 
         val statusMessage = when (updateState.statusCode) {
-          "UP_TO_DATE" -> stringResource(R.string.github_up_to_date, updateState.statusArg.orEmpty())
+          "IN_PROGRESS", "UP_TO_DATE" -> stringResource(R.string.github_in_progress)
           "UPDATE_AVAILABLE" -> stringResource(R.string.github_update_available, updateState.statusArg.orEmpty())
-          "RESOURCES_OK" -> stringResource(
-            R.string.github_resources_synced,
-            updateState.statusArg?.toIntOrNull() ?: 0,
-          )
-          "RESOURCES_EMPTY" -> stringResource(R.string.github_resources_empty)
           "ERROR" -> stringResource(R.string.github_error_prefix, updateState.statusArg.orEmpty())
           else -> null
         }
@@ -472,13 +467,11 @@ fun SettingsScreen(
       title = { Text(stringResource(R.string.github_update_dialog_title, release.versionName)) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          if (release.changelog.isNotBlank()) {
-            Text(
-              text = release.changelog,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
+          Text(
+            text = stringResource(R.string.github_update_confirm_message, release.versionName),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
           if (release.apkDownloadUrl == null) {
             Text(
               text = stringResource(R.string.github_update_no_apk),
@@ -551,6 +544,15 @@ fun SettingsScreen(
           Text(stringResource(R.string.contact_cancel))
         }
       },
+    )
+  }
+
+  val customizationSummary = updateState.customizationUpdateSummary
+  if (customizationSummary != null) {
+    WhatsNewDialog(
+      title = stringResource(R.string.customization_whats_new_title),
+      summary = customizationSummary,
+      onDismiss = viewModel::dismissCustomizationUpdateDialog,
     )
   }
 }

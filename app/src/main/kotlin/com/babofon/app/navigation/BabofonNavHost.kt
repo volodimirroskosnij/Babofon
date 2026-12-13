@@ -38,6 +38,7 @@ import com.babofon.app.core.designsystem.ActiveCallBanner
 import com.babofon.app.core.designsystem.AutoFitNavLabel
 import com.babofon.app.core.designsystem.SimPickerDialog
 import com.babofon.app.core.designsystem.SmsComposeWarningDialog
+import com.babofon.app.core.designsystem.WhatsNewDialog
 import com.babofon.app.feature.blocklist.BlocklistScreen
 import com.babofon.app.feature.contacts.ContactDetailScreen
 import com.babofon.app.feature.contacts.ContactEditScreen
@@ -70,9 +71,18 @@ fun BabofonNavHost(
   val callUiState by mainAppViewModel.callUiState.collectAsStateWithLifecycle()
   val pendingSimSelection by mainAppViewModel.pendingSimSelection.collectAsStateWithLifecycle()
   val smsComposeWarningEnabled by mainAppViewModel.smsComposeWarningEnabled.collectAsStateWithLifecycle()
+  val whatsNew by mainAppViewModel.whatsNew.collectAsStateWithLifecycle()
   var showNewMessageWarning by rememberSaveable { mutableStateOf(false) }
+  val fallbackWhatsNew = stringResource(R.string.app_whats_new_fallback)
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
+
+  LaunchedEffect(Unit) {
+    mainAppViewModel.checkAppUpdateChangelog(
+      startAtOnboarding = startAtOnboarding,
+      fallbackSummary = fallbackWhatsNew,
+    )
+  }
 
   val safePopBackStack: () -> Unit = {
     if (navController.previousBackStackEntry != null) {
@@ -287,6 +297,15 @@ fun BabofonNavHost(
         navController.navigate(AppRoute.NewMessage.route)
       },
       onDismiss = { showNewMessageWarning = false },
+    )
+  }
+
+  val appWhatsNew = whatsNew
+  if (appWhatsNew != null && isOnboardingDone) {
+    WhatsNewDialog(
+      title = stringResource(R.string.app_whats_new_title, appWhatsNew.versionName),
+      summary = appWhatsNew.summary,
+      onDismiss = mainAppViewModel::dismissWhatsNew,
     )
   }
 }

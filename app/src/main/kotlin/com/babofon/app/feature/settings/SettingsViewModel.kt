@@ -16,6 +16,7 @@ import com.babofon.app.data.updates.ApkDownloadResult
 import com.babofon.app.data.updates.DEFAULT_GITHUB_REPO
 import com.babofon.app.data.updates.DEFAULT_GITHUB_URL
 import com.babofon.app.data.updates.GitHubReleaseInfo
+import com.babofon.app.data.updates.GitHubUpdateCodec
 import com.babofon.app.data.updates.GitHubUpdateRepository
 import com.babofon.app.data.updates.ReleaseCheckResult
 import com.babofon.app.data.updates.ResourceSyncResult
@@ -41,6 +42,7 @@ data class SettingsUpdateUiState(
   val downloadProgress: Float = 0f,
   val availableRelease: GitHubReleaseInfo? = null,
   val readyApkUri: Uri? = null,
+  val customizationUpdateSummary: String? = null,
   val statusCode: String? = null,
   val statusArg: String? = null,
   val isError: Boolean = false,
@@ -141,8 +143,8 @@ class SettingsViewModel @Inject constructor(
         is ReleaseCheckResult.UpToDate -> _updateState.update {
           it.copy(
             isCheckingRelease = false,
-            statusCode = "UP_TO_DATE",
-            statusArg = res.installedVersion,
+            statusCode = "IN_PROGRESS",
+            statusArg = null,
             isError = false,
           )
         }
@@ -161,16 +163,37 @@ class SettingsViewModel @Inject constructor(
   fun syncResourcesFromGitHub() {
     if (_updateState.value.isSyncingResources) return
     _updateState.update {
-      it.copy(isSyncingResources = true, statusCode = null, statusArg = null, isError = false)
+      it.copy(
+        isSyncingResources = true,
+        statusCode = null,
+        statusArg = null,
+        isError = false,
+        customizationUpdateSummary = null,
+      )
     }
     viewModelScope.launch {
+      val isUk = withContext(Dispatchers.IO) { appLocaleManager.isUkrainianActive() }
       when (val res = gitHubUpdateRepository.fetchAndCacheThemePacks(DEFAULT_GITHUB_REPO)) {
-        is ResourceSyncResult.Updated -> _updateState.update {
+        is ResourceSyncResult.Updated -> {
+          val summary = if (isUk) res.summaryUk else res.summaryEn
+          _updateState.update {
+            it.copy(
+              isSyncingResources = false,
+              statusCode = null,
+              statusArg = null,
+              isError = false,
+              isUkrainian = isUk,
+              customizationUpdateSummary = summary.ifBlank { null },
+            )
+          }
+        }
+        ResourceSyncResult.NoChanges -> _updateState.update {
           it.copy(
             isSyncingResources = false,
-            statusCode = if (res.packsCount > 0) "RESOURCES_OK" else "RESOURCES_EMPTY",
-            statusArg = res.packsCount.toString(),
+            statusCode = "IN_PROGRESS",
+            statusArg = null,
             isError = false,
+            customizationUpdateSummary = null,
           )
         }
         is ResourceSyncResult.Failed -> _updateState.update {
@@ -198,6 +221,8 @@ class SettingsViewModel @Inject constructor(
         }
       ) {
         is ApkDownloadResult.Ready -> {
+          val shortNotes = GitHubUpdateCodec.summarizeChangelog(release.changelog)
+          preferences.savePendingUpdateNotes(release.versionName, shortNotes)
           _updateState.update {
             it.copy(
               isDownloadingApk = false,
@@ -223,6 +248,10 @@ class SettingsViewModel @Inject constructor(
 
   fun dismissReleaseDialog() {
     _updateState.update { it.copy(availableRelease = null) }
+  }
+
+  fun dismissCustomizationUpdateDialog() {
+    _updateState.update { it.copy(customizationUpdateSummary = null) }
   }
 
   fun canRequestPackageInstalls(): Boolean = gitHubUpdateRepository.canRequestPackageInstalls()

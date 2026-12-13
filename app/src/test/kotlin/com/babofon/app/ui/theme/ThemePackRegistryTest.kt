@@ -11,11 +11,21 @@ import org.junit.Test
 class ThemePackRegistryTest {
 
   @Test
-  fun parseRemotePacks_skipsBuiltinOverridesAndParsesValidPacks() {
+  fun parseRemoteManifest_skipsDefaultOverrideAndParsesNewYearAndRemotePacks() {
     val json = """
       {
+        "changelogUk": "• Додано Новий рік",
+        "changelogEn": "• Added New Year",
         "themes": [
           { "id": "default", "titleEn": "Override" },
+          {
+            "id": "new_year",
+            "titleEn": "New Year",
+            "titleUk": "Новий рік",
+            "usesNewYearLogo": true,
+            "isFestive": true,
+            "forceDark": true
+          },
           {
             "id": "frost_emerald",
             "titleEn": "Frosty Pine",
@@ -23,59 +33,74 @@ class ThemePackRegistryTest {
             "primaryLight": "#146C52",
             "primaryDark": "#76DFB8",
             "usesNewYearLogo": true,
-            "isFestive": true
+            "isFestive": true,
+            "forceDark": false
           }
         ]
       }
     """.trimIndent()
 
-    val packs = ThemePackRegistry.parseRemotePacks(json)
-    assertEquals(1, packs.size)
-    assertEquals("frost_emerald", packs.first().id)
-    assertEquals("Морозна ялинка", packs.first().titleUk)
-    assertTrue(packs.first().usesNewYearLogo)
+    val manifest = ThemePackRegistry.parseRemoteManifest(json)
+    assertEquals("• Додано Новий рік", manifest.changelogUk)
+    assertEquals("• Added New Year", manifest.changelogEn)
+    assertEquals(2, manifest.packs.size)
+    assertEquals("new_year", manifest.packs[0].id)
+    assertTrue(manifest.packs[0].forceDark)
+    assertEquals("frost_emerald", manifest.packs[1].id)
+    assertEquals("Морозна ялинка", manifest.packs[1].titleUk)
+    assertFalse(manifest.packs[1].forceDark)
+    assertTrue(manifest.packs[1].usesNewYearLogo)
   }
 
   @Test
-  fun resolve_selectsBuiltinDefaultNewYearOrFallbackGracefully() {
+  fun resolve_selectsBuiltinDefaultRemotePackOrFallbackGracefully() {
     val defLight = lightColorScheme()
     val defDark = darkColorScheme()
+    val remote = ThemePackRegistry.parseRemotePacks(
+      """{"themes":[{"id":"new_year","titleEn":"New Year","titleUk":"Новий рік","usesNewYearLogo":true,"isFestive":true,"forceDark":true}]}""",
+    )
 
-    val defResolved = ThemePackRegistry.resolve(BuiltinThemeIds.DEFAULT, emptyList(), defLight, defDark)
+    val defResolved = ThemePackRegistry.resolve(BuiltinThemeIds.DEFAULT, remote, defLight, defDark)
     assertFalse(defResolved.usesNewYearLogo)
     assertFalse(defResolved.isFestive)
 
-    val nyResolved = ThemePackRegistry.resolve(BuiltinThemeIds.NEW_YEAR, emptyList(), defLight, defDark)
+    val nyResolved = ThemePackRegistry.resolve("new_year", remote, defLight, defDark)
+    assertEquals("new_year", nyResolved.id)
     assertTrue(nyResolved.usesNewYearLogo)
     assertTrue(nyResolved.isFestive)
 
-    val missingRemote = ThemePackRegistry.resolve("unknown_pack", emptyList(), defLight, defDark)
+    val missingRemote = ThemePackRegistry.resolve("unknown_pack", remote, defLight, defDark)
     assertEquals(BuiltinThemeIds.DEFAULT, missingRemote.id)
   }
 
   @Test
-  fun resolveEffectiveDarkTheme_forcesDarkForNewYearAndFollowsModeForDefault() {
-    assertTrue(ThemePackRegistry.isDarkThemeForced(BuiltinThemeIds.NEW_YEAR))
-    assertFalse(ThemePackRegistry.isDarkThemeForced(BuiltinThemeIds.DEFAULT))
+  fun resolveEffectiveDarkTheme_forcesDarkOnlyForForceDarkPacksAndFollowsModeOtherwise() {
+    val remote = ThemePackRegistry.parseRemotePacks(
+      """{"themes":[{"id":"new_year","forceDark":true},{"id":"frost_emerald","forceDark":false}]}""",
+    )
 
-    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = false, BuiltinThemeIds.NEW_YEAR))
-    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = false, BuiltinThemeIds.NEW_YEAR))
+    assertTrue(ThemePackRegistry.isDarkThemeForced("new_year", remote))
+    assertFalse(ThemePackRegistry.isDarkThemeForced("frost_emerald", remote))
+    assertFalse(ThemePackRegistry.isDarkThemeForced(BuiltinThemeIds.DEFAULT, remote))
 
-    assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = true, BuiltinThemeIds.DEFAULT))
-    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.DARK, systemIsDark = false, BuiltinThemeIds.DEFAULT))
-    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = true, BuiltinThemeIds.DEFAULT))
-    assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = false, BuiltinThemeIds.DEFAULT))
+    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = false, "new_year", remote))
+    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = false, "new_year", remote))
+
+    assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = true, "frost_emerald", remote))
+    assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = true, BuiltinThemeIds.DEFAULT, remote))
+    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.DARK, systemIsDark = false, BuiltinThemeIds.DEFAULT, remote))
+    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = true, BuiltinThemeIds.DEFAULT, remote))
+    assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = false, BuiltinThemeIds.DEFAULT, remote))
   }
 
   @Test
   fun resolveActivePackTitle_handlesBuiltinAndLocalizedRemotePacks() {
     val remote = ThemePackRegistry.parseRemotePacks(
-      """{"themes":[{"id":"custom_winter","titleEn":"Winter","titleUk":"Зима"}]}""",
+      """{"themes":[{"id":"new_year","titleEn":"New Year","titleUk":"Новий рік"}]}""",
     )
-    assertEquals("Стандартна", ThemePackRegistry.resolveActivePackTitle(BuiltinThemeIds.DEFAULT, remote, "Стандартна", "Новий рік", true))
-    assertEquals("Новий рік", ThemePackRegistry.resolveActivePackTitle(BuiltinThemeIds.NEW_YEAR, remote, "Стандартна", "Новий рік", true))
-    assertEquals("Зима", ThemePackRegistry.resolveActivePackTitle("custom_winter", remote, "Стандартна", "Новий рік", true))
-    assertEquals("Winter", ThemePackRegistry.resolveActivePackTitle("custom_winter", remote, "Standard", "New Year", false))
-    assertEquals("Standard", ThemePackRegistry.resolveActivePackTitle("missing", remote, "Standard", "New Year", false))
+    assertEquals("Стандартна", ThemePackRegistry.resolveActivePackTitle(BuiltinThemeIds.DEFAULT, remote, "Стандартна", true))
+    assertEquals("Новий рік", ThemePackRegistry.resolveActivePackTitle("new_year", remote, "Стандартна", true))
+    assertEquals("New Year", ThemePackRegistry.resolveActivePackTitle("new_year", remote, "Standard", false))
+    assertEquals("Standard", ThemePackRegistry.resolveActivePackTitle("missing", remote, "Standard", false))
   }
 }

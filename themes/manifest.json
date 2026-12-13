@@ -1,5 +1,30 @@
 {
+  "changelogUk": "• Додано тему «Новий рік» у зовнішній каталог GitHub\n• Теми тепер можна оновлювати без перезбірки додатка",
+  "changelogEn": "• Moved the New Year theme to the GitHub catalog\n• Themes can now be updated independently of app builds",
   "themes": [
+    {
+      "id": "new_year",
+      "titleEn": "New Year",
+      "titleUk": "Новий рік",
+      "descriptionEn": "New Year look",
+      "descriptionUk": "Новорічне оформлення",
+      "primaryLight": "#B7242A",
+      "primaryDark": "#FF8884",
+      "secondaryLight": "#1D6B52",
+      "secondaryDark": "#83D9B8",
+      "backgroundLight": "#F3F8FF",
+      "backgroundDark": "#0B1420",
+      "surfaceVariantLight": "#DFEBFA",
+      "surfaceVariantDark": "#19283B",
+      "tertiary": "#F4C55E",
+      "frostGlowLight": "#7CB7F2",
+      "frostGlowDark": "#4CA3FF",
+      "snowColorLight": "#75AEDF",
+      "snowColorDark": "#FFFFFF",
+      "usesNewYearLogo": true,
+      "isFestive": true,
+      "forceDark": true
+    },
     {
       "id": "frost_emerald",
       "titleEn": "Frosty Pine",
@@ -16,7 +41,8 @@
       "surfaceVariantDark": "#122A25",
       "tertiary": "#F4C55E",
       "usesNewYearLogo": true,
-      "isFestive": true
+      "isFestive": true,
+      "forceDark": false
     }
   ]
 }

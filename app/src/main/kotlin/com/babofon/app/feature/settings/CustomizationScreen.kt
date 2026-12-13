@@ -107,21 +107,6 @@ fun CustomizationScreen(
         onGarlandChange = viewModel::setGarland,
       )
 
-      ThemePackCard(
-        title = stringResource(R.string.theme_pack_new_year_title),
-        description = stringResource(R.string.theme_pack_new_year_desc),
-        logoRes = R.drawable.ic_babofon_logo_new_year,
-        selected = settings.themePackId == BuiltinThemeIds.NEW_YEAR,
-        showThemeModeSelector = false,
-        showFestiveEffects = true,
-        settings = settings,
-        onSelectPack = { viewModel.selectThemePack(BuiltinThemeIds.NEW_YEAR) },
-        onSelectThemeMode = viewModel::setThemeMode,
-        onFestiveBackgroundChange = viewModel::setFestiveBackground,
-        onSnowfallChange = viewModel::setSnowfall,
-        onGarlandChange = viewModel::setGarland,
-      )
-
       remotePacks.forEach { pack ->
         ThemePackCard(
           title = if (isUkrainian) pack.titleUk else pack.titleEn,
@@ -129,7 +114,7 @@ fun CustomizationScreen(
             .ifBlank { stringResource(R.string.customization_remote_pack_default_desc) },
           logoRes = if (pack.usesNewYearLogo) R.drawable.ic_babofon_logo_new_year else R.drawable.ic_babofon_logo,
           selected = settings.themePackId == pack.id,
-          showThemeModeSelector = true,
+          showThemeModeSelector = !pack.forceDark,
           showFestiveEffects = pack.isFestive,
           settings = settings,
           onSelectPack = { viewModel.selectThemePack(pack.id) },

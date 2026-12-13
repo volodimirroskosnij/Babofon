@@ -313,8 +313,6 @@
     <string name="customization_remote_pack_default_desc">Оформлення з GitHub</string>
     <string name="theme_pack_default_title">Стандартна</string>
     <string name="theme_pack_default_desc">Класичне оформлення</string>
-    <string name="theme_pack_new_year_title">Новий рік</string>
-    <string name="theme_pack_new_year_desc">Новорічне оформлення</string>
     <string name="effect_bg_title">Святковий фон</string>
     <string name="effect_bg_desc">Легке зимове підсвічування тла без навантаження</string>
     <string name="effect_snow_title">Сніг на екрані</string>
@@ -328,9 +326,12 @@
     <string name="github_checking_updates">Перевірка GitHub…</string>
     <string name="github_resources_sync_btn">Оновити кастомізацію</string>
     <string name="github_resources_syncing">Оновлення…</string>
-    <string name="github_resources_synced">Завантажено тем із GitHub: %1$d</string>
-    <string name="github_resources_empty">Маніфест перевірено, додаткових тем не знайдено.</string>
-    <string name="github_up_to_date">У вас найновіша версія (v%1$s).</string>
+    <string name="github_in_progress">В процесі</string>
+    <string name="customization_whats_new_title">Кастомізацію оновлено</string>
+    <string name="app_whats_new_title">Що нового у v%1$s</string>
+    <string name="whats_new_ok">Зрозуміло</string>
+    <string name="github_update_confirm_message">Нова версія v%1$s готова до завантаження й встановлення.</string>
+    <string name="app_whats_new_fallback">• Додано кнопку «Ігнорувати» для дзвінків без скидання\n• Теми винесено на GitHub для окремого оновлення\n• Додано короткий опис змін після оновлень</string>
     <string name="github_update_available">Доступне оновлення: v%1$s</string>
     <string name="github_update_dialog_title">Оновлення v%1$s</string>
     <string name="github_update_download_btn">Завантажити й встановити</string>

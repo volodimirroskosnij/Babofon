@@ -14,6 +14,7 @@ import com.babofon.app.ui.theme.BuiltinThemeIds
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import javax.inject.Inject
@@ -35,6 +36,13 @@ data class UserSettings(
   val smsComposeWarningEnabled: Boolean = true,
 )
 
+data class VersionTrackingState(
+  val lastSeenVersion: String = "",
+  val pendingUpdateVersion: String = "",
+  val pendingUpdateNotes: String = "",
+  val hasPriorSettings: Boolean = false,
+)
+
 @Singleton
 class AppPreferences @Inject constructor(
   @ApplicationContext private val context: Context,
@@ -51,6 +59,9 @@ class AppPreferences @Inject constructor(
     val SNOWFALL_ENABLED = booleanPreferencesKey("snowfall_enabled")
     val GARLAND_ENABLED = booleanPreferencesKey("garland_enabled")
     val SMS_COMPOSE_WARNING_ENABLED = booleanPreferencesKey("sms_compose_warning_enabled")
+    val LAST_SEEN_APP_VERSION = stringPreferencesKey("last_seen_app_version")
+    val PENDING_UPDATE_VERSION = stringPreferencesKey("pending_update_version")
+    val PENDING_UPDATE_NOTES = stringPreferencesKey("pending_update_notes")
   }
 
   val settingsFlow: Flow<UserSettings> = context.appDataStore.data
@@ -123,5 +134,34 @@ class AppPreferences @Inject constructor(
 
   suspend fun setSmsComposeWarningEnabled(enabled: Boolean) {
     context.appDataStore.edit { it[Keys.SMS_COMPOSE_WARNING_ENABLED] = enabled }
+  }
+
+  suspend fun readVersionTracking(): VersionTrackingState {
+    val prefs = context.appDataStore.data
+      .catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+      }
+      .first()
+    return VersionTrackingState(
+      lastSeenVersion = prefs[Keys.LAST_SEEN_APP_VERSION].orEmpty(),
+      pendingUpdateVersion = prefs[Keys.PENDING_UPDATE_VERSION].orEmpty(),
+      pendingUpdateNotes = prefs[Keys.PENDING_UPDATE_NOTES].orEmpty(),
+      hasPriorSettings = prefs.asMap().isNotEmpty(),
+    )
+  }
+
+  suspend fun savePendingUpdateNotes(version: String, notes: String) {
+    context.appDataStore.edit { prefs ->
+      prefs[Keys.PENDING_UPDATE_VERSION] = version
+      prefs[Keys.PENDING_UPDATE_NOTES] = notes
+    }
+  }
+
+  suspend fun markAppVersionSeen(version: String) {
+    context.appDataStore.edit { prefs ->
+      prefs[Keys.LAST_SEEN_APP_VERSION] = version
+      prefs.remove(Keys.PENDING_UPDATE_VERSION)
+      prefs.remove(Keys.PENDING_UPDATE_NOTES)
+    }
   }
 }

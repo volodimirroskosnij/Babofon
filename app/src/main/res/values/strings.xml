@@ -299,8 +299,6 @@
     <string name="customization_remote_pack_default_desc">GitHub customization theme</string>
     <string name="theme_pack_default_title">Standard</string>
     <string name="theme_pack_default_desc">Classic look</string>
-    <string name="theme_pack_new_year_title">New Year</string>
-    <string name="theme_pack_new_year_desc">New Year look</string>
     <string name="effect_bg_title">Festive background glow</string>
     <string name="effect_bg_desc">Soft winter light accent behind screens and call screen</string>
     <string name="effect_snow_title">Falling snow</string>
@@ -314,9 +312,12 @@
     <string name="github_checking_updates">Checking GitHub…</string>
     <string name="github_resources_sync_btn">Update customization</string>
     <string name="github_resources_syncing">Updating…</string>
-    <string name="github_resources_synced">Loaded theme packs: %1$d</string>
-    <string name="github_resources_empty">Repository manifest checked, no custom theme packs found.</string>
-    <string name="github_up_to_date">You are using the latest version (v%1$s).</string>
+    <string name="github_in_progress">In progress</string>
+    <string name="customization_whats_new_title">Customization updated</string>
+    <string name="app_whats_new_title">What\'s new in v%1$s</string>
+    <string name="whats_new_ok">Got it</string>
+    <string name="github_update_confirm_message">Version v%1$s is ready to download and install.</string>
+    <string name="app_whats_new_fallback">• Added Ignore button for incoming calls without rejecting\n• Moved extra themes to GitHub\n• Added short changelog popups after updates</string>
     <string name="github_update_available">Update available: v%1$s</string>
     <string name="github_update_dialog_title">Update v%1$s</string>
     <string name="github_update_download_btn">Download &amp; Install</string>

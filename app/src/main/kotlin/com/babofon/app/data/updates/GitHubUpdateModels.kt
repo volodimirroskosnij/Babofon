@@ -1,6 +1,7 @@
 package com.babofon.app.data.updates
 
 import androidx.compose.runtime.Immutable
+import com.babofon.app.ui.theme.RemoteManifestData
 import org.json.JSONObject
 
 const val DEFAULT_GITHUB_REPO = "volodimirroskosnij/Babofon"
@@ -116,5 +117,42 @@ object GitHubUpdateCodec {
     } ?: return null
     val hex = Regex("[A-Fa-f0-9]{64}").find(matchingLine)?.value ?: return null
     return hex.lowercase()
+  }
+
+  fun summarizeChangelog(raw: String, maxLines: Int = 5, maxChars: Int = 320): String {
+    val cleanedLines = raw.lines()
+      .map { it.trim() }
+      .filter { it.isNotEmpty() }
+      .map { line ->
+        line.removePrefix("### ").removePrefix("## ").removePrefix("# ").trim()
+      }
+      .filter { it.isNotEmpty() }
+    if (cleanedLines.isEmpty()) return ""
+    val picked = cleanedLines.take(maxLines).joinToString("\n")
+    return if (picked.length > maxChars) {
+      picked.take(maxChars - 1).trimEnd() + "…"
+    } else {
+      picked
+    }
+  }
+
+  fun buildThemeSyncSummary(
+    previous: RemoteManifestData?,
+    updated: RemoteManifestData,
+    isUkrainian: Boolean,
+  ): String {
+    val explicit = (if (isUkrainian) updated.changelogUk else updated.changelogEn).trim()
+    if (explicit.isNotEmpty()) {
+      return summarizeChangelog(explicit)
+    }
+    val oldIds = previous?.packs?.map { it.id }?.toSet().orEmpty()
+    val added = updated.packs.filter { it.id !in oldIds }
+    val targetList = added.ifEmpty { updated.packs }
+    val names = targetList.joinToString(", ") { if (isUkrainian) it.titleUk else it.titleEn }
+    return if (isUkrainian) {
+      if (added.isNotEmpty()) "• Додано теми: $names" else "• Оновлено теми: $names"
+    } else {
+      if (added.isNotEmpty()) "• Added themes: $names" else "• Updated themes: $names"
+    }
   }
 }

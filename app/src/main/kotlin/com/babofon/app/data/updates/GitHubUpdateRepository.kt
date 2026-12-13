@@ -32,7 +32,12 @@ sealed interface ReleaseCheckResult {
 }
 
 sealed interface ResourceSyncResult {
-  data class Updated(val packsCount: Int) : ResourceSyncResult
+  data class Updated(
+    val packsCount: Int,
+    val summaryUk: String,
+    val summaryEn: String,
+  ) : ResourceSyncResult
+  object NoChanges : ResourceSyncResult
   data class Failed(val reason: String) : ResourceSyncResult
 }
 
@@ -124,10 +129,26 @@ class GitHubUpdateRepository @Inject constructor(
       val res = fetchSmallText(manifestUrl, maxBytes = 512 * 1024, acceptHeader = "application/json")
       val raw = res.getOrNull()
       if (raw != null) {
-        val parsed = ThemePackRegistry.parseRemotePacks(raw)
+        val parsed = ThemePackRegistry.parseRemoteManifest(raw)
+        val previous = if (themesFile.exists()) {
+          runCatching { ThemePackRegistry.parseRemoteManifest(themesFile.readText(Charsets.UTF_8)) }.getOrNull()
+        } else {
+          null
+        }
+        val unchanged = (previous != null && parsed == previous) ||
+          (previous == null && parsed.packs.isEmpty())
+        if (unchanged) {
+          return@withContext ResourceSyncResult.NoChanges
+        }
+        val summaryUk = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = true)
+        val summaryEn = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = false)
         themesFile.writeText(raw, Charsets.UTF_8)
-        _remoteThemePacks.value = parsed
-        return@withContext ResourceSyncResult.Updated(parsed.size)
+        _remoteThemePacks.value = parsed.packs
+        return@withContext ResourceSyncResult.Updated(
+          packsCount = parsed.packs.size,
+          summaryUk = summaryUk,
+          summaryEn = summaryEn,
+        )
       } else {
         lastError = res.exceptionOrNull()?.message
       }

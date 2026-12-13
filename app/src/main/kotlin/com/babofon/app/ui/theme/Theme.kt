@@ -92,6 +92,7 @@ fun BabofonTheme(
     themeMode = themeMode,
     systemIsDark = isSystemInDarkTheme(),
     themePackId = themePackId,
+    remotePacks = remotePacks,
   )
 
   val resolvedPack = ThemePackRegistry.resolve(

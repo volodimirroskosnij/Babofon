@@ -1,5 +1,7 @@
 package com.babofon.app.data.updates
 
+import com.babofon.app.ui.theme.RemoteManifestData
+import com.babofon.app.ui.theme.RemoteThemePack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -76,5 +78,23 @@ class GitHubUpdateCodecTest {
     val hash = "a".repeat(64)
     val extracted = GitHubUpdateCodec.extractSha256Token("$hash  babofon-release.apk", "apk")
     assertEquals(hash, extracted)
+  }
+
+  @Test
+  fun summarizeChangelog_andThemeSyncSummary_produceConciseNotes() {
+    val raw = "## Release\n\n• Added Ignore button\n• Fixed call screen\n• Line 3\n• Line 4\n• Line 5\n• Line 6"
+    val concise = GitHubUpdateCodec.summarizeChangelog(raw)
+    assertEquals("Release\n• Added Ignore button\n• Fixed call screen\n• Line 3\n• Line 4", concise)
+
+    val oldManifest = RemoteManifestData(
+      packs = listOf(RemoteThemePack("new_year", "New Year", "Новий рік", "", "", "", "", "", "", "", "", "", "", "")),
+    )
+    val newManifest = RemoteManifestData(
+      packs = oldManifest.packs + RemoteThemePack("frost_emerald", "Frosty Pine", "Морозна ялинка", "", "", "", "", "", "", "", "", "", "", ""),
+      changelogUk = "",
+      changelogEn = "",
+    )
+    assertEquals("• Додано теми: Морозна ялинка", GitHubUpdateCodec.buildThemeSyncSummary(oldManifest, newManifest, isUkrainian = true))
+    assertEquals("• Added themes: Frosty Pine", GitHubUpdateCodec.buildThemeSyncSummary(oldManifest, newManifest, isUkrainian = false))
   }
 }

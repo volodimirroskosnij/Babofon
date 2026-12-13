@@ -6,6 +6,7 @@ import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.telecom.CallPlacementResult
 import com.babofon.app.core.telecom.CallPlacer
 import com.babofon.app.core.telecom.SimSlotInfo
+import com.babofon.app.data.updates.GitHubUpdateRepository
 import com.babofon.app.feature.incall.CallController
 import com.babofon.app.feature.incall.InCallUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,14 +22,23 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class AppWhatsNewUi(
+  val versionName: String,
+  val summary: String,
+)
+
 @HiltViewModel
 class MainAppViewModel @Inject constructor(
   private val callPlacer: CallPlacer,
   private val callController: CallController,
-  appPreferences: AppPreferences,
+  private val appPreferences: AppPreferences,
+  private val gitHubUpdateRepository: GitHubUpdateRepository,
 ) : ViewModel() {
 
   val callUiState: StateFlow<InCallUiState> = callController.uiState
+
+  private val _whatsNew = MutableStateFlow<AppWhatsNewUi?>(null)
+  val whatsNew: StateFlow<AppWhatsNewUi?> = _whatsNew.asStateFlow()
 
   val smsComposeWarningEnabled: StateFlow<Boolean> = appPreferences.settingsFlow
     .map { it.smsComposeWarningEnabled }
@@ -71,5 +81,36 @@ class MainAppViewModel @Inject constructor(
 
   fun returnToActiveCall() {
     callController.openInCallScreen()
+  }
+
+  fun checkAppUpdateChangelog(startAtOnboarding: Boolean, fallbackSummary: String) {
+    viewModelScope.launch {
+      val currentVersion = gitHubUpdateRepository.installedVersionName()
+      val tracking = appPreferences.readVersionTracking()
+      if (tracking.lastSeenVersion == currentVersion) return@launch
+
+      val upgraded = tracking.lastSeenVersion.isNotEmpty() ||
+        tracking.hasPriorSettings ||
+        !startAtOnboarding
+      if (!upgraded) {
+        appPreferences.markAppVersionSeen(currentVersion)
+        return@launch
+      }
+
+      val summary = if (
+        tracking.pendingUpdateVersion == currentVersion &&
+        tracking.pendingUpdateNotes.isNotBlank()
+      ) {
+        tracking.pendingUpdateNotes
+      } else {
+        fallbackSummary
+      }
+      appPreferences.markAppVersionSeen(currentVersion)
+      _whatsNew.value = AppWhatsNewUi(versionName = currentVersion, summary = summary)
+    }
+  }
+
+  fun dismissWhatsNew() {
+    _whatsNew.value = null
   }
 }

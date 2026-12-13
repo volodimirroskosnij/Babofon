@@ -732,3 +732,21 @@ fun SmsComposeWarningDialog(
   )
 }
 
+@Composable
+fun WhatsNewDialog(
+  title: String,
+  summary: String,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    text = { Text(summary, style = MaterialTheme.typography.bodyMedium) },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.whats_new_ok))
+      }
+    },
+  )
+}
+

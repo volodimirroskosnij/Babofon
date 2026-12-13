@@ -12,7 +12,6 @@ import org.json.JSONObject
 
 object BuiltinThemeIds {
   const val DEFAULT = "default"
-  const val NEW_YEAR = "new_year"
 }
 
 @Immutable
@@ -42,8 +41,20 @@ data class RemoteThemePack(
   val surfaceVariantLightHex: String,
   val surfaceVariantDarkHex: String,
   val tertiaryHex: String,
+  val frostGlowLightHex: String = "",
+  val frostGlowDarkHex: String = "",
+  val snowColorLightHex: String = "",
+  val snowColorDarkHex: String = "",
   val usesNewYearLogo: Boolean = true,
   val isFestive: Boolean = true,
+  val forceDark: Boolean = false,
+)
+
+@Immutable
+data class RemoteManifestData(
+  val packs: List<RemoteThemePack> = emptyList(),
+  val changelogEn: String = "",
+  val changelogUk: String = "",
 )
 
 @Immutable
@@ -123,14 +134,16 @@ val NewYearDarkColorScheme = darkColorScheme(
 )
 
 object ThemePackRegistry {
-  fun isDarkThemeForced(themePackId: String): Boolean =
-    themePackId == BuiltinThemeIds.NEW_YEAR
+  fun isDarkThemeForced(themePackId: String, remotePacks: List<RemoteThemePack> = emptyList()): Boolean =
+    themePackId != BuiltinThemeIds.DEFAULT &&
+      remotePacks.firstOrNull { it.id == themePackId }?.forceDark == true
 
   fun resolveEffectiveDarkTheme(
     themeMode: ThemeMode,
     systemIsDark: Boolean,
     themePackId: String,
-  ): Boolean = if (isDarkThemeForced(themePackId)) {
+    remotePacks: List<RemoteThemePack> = emptyList(),
+  ): Boolean = if (isDarkThemeForced(themePackId, remotePacks)) {
     true
   } else {
     when (themeMode) {
@@ -144,29 +157,28 @@ object ThemePackRegistry {
     themePackId: String,
     remotePacks: List<RemoteThemePack>,
     defaultTitle: String,
-    newYearTitle: String,
     isUkrainian: Boolean,
-  ): String = when (themePackId) {
-    BuiltinThemeIds.DEFAULT -> defaultTitle
-    BuiltinThemeIds.NEW_YEAR -> newYearTitle
-    else -> {
-      val pack = remotePacks.firstOrNull { it.id == themePackId }
-      if (pack != null) {
-        if (isUkrainian) pack.titleUk else pack.titleEn
-      } else {
-        defaultTitle
-      }
+  ): String = if (themePackId == BuiltinThemeIds.DEFAULT) {
+    defaultTitle
+  } else {
+    val pack = remotePacks.firstOrNull { it.id == themePackId }
+    if (pack != null) {
+      if (isUkrainian) pack.titleUk else pack.titleEn
+    } else {
+      defaultTitle
     }
   }
 
-  fun parseRemotePacks(jsonRaw: String): List<RemoteThemePack> = runCatching {
+  fun parseRemoteManifest(jsonRaw: String): RemoteManifestData = runCatching {
     val root = JSONObject(jsonRaw)
+    val changelogEn = root.optString("changelogEn").trim()
+    val changelogUk = root.optString("changelogUk").trim()
     val arr = root.optJSONArray("themes") ?: JSONArray()
-    buildList(arr.length()) {
+    val packs = buildList(arr.length()) {
       for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
         val id = obj.optString("id").trim()
-        if (id.isEmpty() || id == BuiltinThemeIds.DEFAULT || id == BuiltinThemeIds.NEW_YEAR) continue
+        if (id.isEmpty() || id == BuiltinThemeIds.DEFAULT) continue
         add(
           RemoteThemePack(
             id = id,
@@ -183,13 +195,22 @@ object ThemePackRegistry {
             surfaceVariantLightHex = obj.optString("surfaceVariantLight", "#DFEBFA"),
             surfaceVariantDarkHex = obj.optString("surfaceVariantDark", "#19283B"),
             tertiaryHex = obj.optString("tertiary", "#F4C55E"),
+            frostGlowLightHex = obj.optString("frostGlowLight"),
+            frostGlowDarkHex = obj.optString("frostGlowDark"),
+            snowColorLightHex = obj.optString("snowColorLight"),
+            snowColorDarkHex = obj.optString("snowColorDark"),
             usesNewYearLogo = obj.optBoolean("usesNewYearLogo", true),
             isFestive = obj.optBoolean("isFestive", true),
+            forceDark = obj.optBoolean("forceDark", id == "new_year"),
           ),
         )
       }
     }
-  }.getOrDefault(emptyList())
+    RemoteManifestData(packs = packs, changelogEn = changelogEn, changelogUk = changelogUk)
+  }.getOrDefault(RemoteManifestData())
+
+  fun parseRemotePacks(jsonRaw: String): List<RemoteThemePack> =
+    parseRemoteManifest(jsonRaw).packs
 
   fun resolve(
     themePackId: String,
@@ -197,18 +218,18 @@ object ThemePackRegistry {
     defaultLight: ColorScheme,
     defaultDark: ColorScheme,
   ): ResolvedThemePack {
-    if (themePackId == BuiltinThemeIds.NEW_YEAR) {
+    if (themePackId == BuiltinThemeIds.DEFAULT) {
       return ResolvedThemePack(
-        id = BuiltinThemeIds.NEW_YEAR,
+        id = BuiltinThemeIds.DEFAULT,
         isBuiltin = true,
-        usesNewYearLogo = true,
-        isFestive = true,
-        lightScheme = NewYearLightColorScheme,
-        darkScheme = NewYearDarkColorScheme,
-        frostGlowLight = Color(0xFF7CB7F2),
-        frostGlowDark = Color(0xFF4CA3FF),
-        snowColorLight = Color(0xFF75AEDF),
-        snowColorDark = Color(0xFFFFFFFF),
+        usesNewYearLogo = false,
+        isFestive = false,
+        lightScheme = defaultLight,
+        darkScheme = defaultDark,
+        frostGlowLight = Color.Transparent,
+        frostGlowDark = Color.Transparent,
+        snowColorLight = Color.Transparent,
+        snowColorDark = Color.Transparent,
       )
     }
 
@@ -223,6 +244,10 @@ object ThemePackRegistry {
       val varLight = parseHexColor(remote.surfaceVariantLightHex, NewYearLightColorScheme.surfaceVariant)
       val varDark = parseHexColor(remote.surfaceVariantDarkHex, NewYearDarkColorScheme.surfaceVariant)
       val tert = parseHexColor(remote.tertiaryHex, NewYearDarkColorScheme.tertiary)
+      val glowLight = parseOptionalHexColor(remote.frostGlowLightHex) ?: primLight.copy(alpha = 0.5f)
+      val glowDark = parseOptionalHexColor(remote.frostGlowDarkHex) ?: primDark.copy(alpha = 0.5f)
+      val snowLight = parseOptionalHexColor(remote.snowColorLightHex) ?: primLight
+      val snowDark = parseOptionalHexColor(remote.snowColorDarkHex) ?: Color.White
 
       return ResolvedThemePack(
         id = remote.id,
@@ -247,10 +272,10 @@ object ThemePackRegistry {
           surfaceVariant = varDark,
           tertiary = tert,
         ),
-        frostGlowLight = primLight.copy(alpha = 0.5f),
-        frostGlowDark = primDark.copy(alpha = 0.5f),
-        snowColorLight = primLight,
-        snowColorDark = Color.White,
+        frostGlowLight = glowLight,
+        frostGlowDark = glowDark,
+        snowColorLight = snowLight,
+        snowColorDark = snowDark,
       )
     }
 
@@ -266,6 +291,17 @@ object ThemePackRegistry {
       snowColorLight = Color.Transparent,
       snowColorDark = Color.Transparent,
     )
+  }
+
+  private fun parseOptionalHexColor(hex: String): Color? {
+    val clean = hex.trim().removePrefix("#")
+    if (clean.length != 6 && clean.length != 8) return null
+    val parsed = clean.toLongOrNull(16) ?: return null
+    return when (clean.length) {
+      6 -> Color(0xFF000000L or parsed)
+      8 -> Color(parsed)
+      else -> null
+    }
   }
 
   private fun parseHexColor(hex: String, fallback: Color): Color = runCatching {

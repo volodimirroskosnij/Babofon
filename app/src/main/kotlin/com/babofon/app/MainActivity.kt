@@ -27,7 +27,6 @@ import com.babofon.app.feature.messages.notification.SmsNotificationManager
 import com.babofon.app.navigation.BabofonNavHost
 import com.babofon.app.navigation.MainTab
 import com.babofon.app.ui.theme.BabofonTheme
-import com.babofon.app.ui.theme.BuiltinThemeIds
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -89,8 +88,7 @@ class MainActivity : ComponentActivity() {
       val remotePacks by gitHubUpdateRepository.remoteThemePacks.collectAsStateWithLifecycle()
 
       desiredNewYearLauncherIcon = settledSettings?.let { settled ->
-        settled.themePackId == BuiltinThemeIds.NEW_YEAR ||
-          remotePacks.firstOrNull { it.id == settled.themePackId }?.usesNewYearLogo == true
+        remotePacks.firstOrNull { it.id == settled.themePackId }?.usesNewYearLogo == true
       }
 
       val settings = settledSettings ?: UserSettings()
