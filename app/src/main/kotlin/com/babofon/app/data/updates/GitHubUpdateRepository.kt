@@ -21,9 +21,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -54,6 +58,11 @@ sealed interface ApkDownloadResult {
 class GitHubUpdateRepository @Inject constructor(
   @ApplicationContext private val context: Context,
 ) {
+  companion object {
+    private const val MAX_REDIRECT_HOPS = 5
+    private const val MAX_APK_BYTES = 80L * 1024L * 1024L
+  }
+
   private val repoScope = CoroutineScope(
     SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
   )
@@ -63,6 +72,10 @@ class GitHubUpdateRepository @Inject constructor(
   private val updatesDir: File by lazy {
     File(context.cacheDir, "updates").apply { mkdirs() }
   }
+  private val updatesStagingDir: File by lazy {
+    File(context.cacheDir, "updates_staging").apply { mkdirs() }
+  }
+  private val apkMutex = Mutex()
 
   private val _remoteThemePacks = MutableStateFlow<List<RemoteThemePack>>(emptyList())
   val remoteThemePacks: StateFlow<List<RemoteThemePack>> = _remoteThemePacks.asStateFlow()
@@ -84,20 +97,125 @@ class GitHubUpdateRepository @Inject constructor(
     }.getOrDefault(emptyList())
   }
 
-  private fun currentPackageInfo(): PackageInfo? = runCatching {
+  private fun writeThemesAtomically(raw: String) {
+    val parent = themesFile.parentFile ?: return
+    parent.mkdirs()
+    val tmp = File(parent, "${themesFile.name}.tmp")
+    tmp.writeText(raw, Charsets.UTF_8)
+    if (!tmp.renameTo(themesFile)) {
+      themesFile.writeText(raw, Charsets.UTF_8)
+      tmp.delete()
+    }
+  }
+
+  private fun currentPackageInfo(withSignatures: Boolean = false): PackageInfo? = runCatching {
+    val flags = if (withSignatures) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+      } else {
+        @Suppress("DEPRECATION")
+        PackageManager.GET_SIGNATURES
+      }
+    } else {
+      0
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       context.packageManager.getPackageInfo(
         context.packageName,
-        PackageManager.PackageInfoFlags.of(0L),
+        PackageManager.PackageInfoFlags.of(flags.toLong()),
       )
     } else {
       @Suppress("DEPRECATION")
-      context.packageManager.getPackageInfo(context.packageName, 0)
+      context.packageManager.getPackageInfo(context.packageName, flags)
     }
   }.getOrNull()
 
+  private fun archivePackageInfo(apkFile: File): PackageInfo? = runCatching {
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+      @Suppress("DEPRECATION")
+      PackageManager.GET_SIGNATURES
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      context.packageManager.getPackageArchiveInfo(
+        apkFile.absolutePath,
+        PackageManager.PackageInfoFlags.of(flags.toLong()),
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+    }
+  }.getOrNull()
+
+  private fun packageLongVersionCode(info: PackageInfo): Long =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      info.longVersionCode
+    } else {
+      @Suppress("DEPRECATION")
+      info.versionCode.toLong()
+    }
+
+  private fun signingCertSha256Set(info: PackageInfo): Set<String> {
+    val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val signingInfo = info.signingInfo ?: return emptySet()
+      if (signingInfo.hasMultipleSigners()) {
+        signingInfo.apkContentsSigners
+      } else {
+        signingInfo.signingCertificateHistory
+      }
+    } else {
+      @Suppress("DEPRECATION")
+      info.signatures
+    } ?: return emptySet()
+
+    val digest = MessageDigest.getInstance("SHA-256")
+    return signatures.mapNotNullTo(HashSet()) { sig ->
+      runCatching {
+        digest.reset()
+        digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+      }.getOrNull()
+    }
+  }
+
+  private fun verifyDownloadedApk(apkFile: File): String? {
+    val installed = currentPackageInfo(withSignatures = true)
+      ?: return "Cannot inspect installed package signature"
+    val archive = archivePackageInfo(apkFile)
+      ?: return "Downloaded file is not a valid Android APK"
+    if (archive.packageName != context.packageName) {
+      return "APK package name mismatch"
+    }
+    val installedCode = packageLongVersionCode(installed)
+    val archiveCode = packageLongVersionCode(archive)
+    if (archiveCode <= installedCode) {
+      return "APK version code is not newer than installed version"
+    }
+    val installedCerts = signingCertSha256Set(installed)
+    val archiveCerts = signingCertSha256Set(archive)
+    if (installedCerts.isEmpty() || archiveCerts.isEmpty() || installedCerts != archiveCerts) {
+      return "APK signing certificate mismatch"
+    }
+    return null
+  }
+
+  suspend fun findVerifiedCachedApkUri(): Uri? = withContext(Dispatchers.IO) {
+    apkMutex.withLock {
+      val cached = File(updatesDir, "babofon-update.apk")
+      if (!cached.isFile || cached.length() <= 0L) return@withLock null
+      val verifyError = verifyDownloadedApk(cached)
+      if (verifyError != null) {
+        cached.delete()
+        return@withLock null
+      }
+      runCatching {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cached)
+      }.getOrNull()
+    }
+  }
+
   fun installedVersionName(): String =
-    currentPackageInfo()?.versionName ?: "0.3.0"
+    currentPackageInfo()?.versionName ?: "0.4.0"
 
   fun isUpdatedOverExistingInstall(): Boolean =
     currentPackageInfo()?.let { it.lastUpdateTime > it.firstInstallTime } == true
@@ -166,7 +284,7 @@ class GitHubUpdateRepository @Inject constructor(
         }
         val summaryUk = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = true)
         val summaryEn = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = false)
-        themesFile.writeText(raw, Charsets.UTF_8)
+        writeThemesAtomically(raw)
         _remoteThemePacks.value = parsed.packs
         return@withContext ResourceSyncResult.Updated(
           summaryUk = summaryUk,
@@ -188,83 +306,154 @@ class GitHubUpdateRepository @Inject constructor(
     if (!GitHubUpdateCodec.isAllowedGitHubUrl(apkUrl)) {
       return@withContext ApkDownloadResult.Failed("Blocked non-GitHub download URL")
     }
-
-    updatesDir.listFiles()?.forEach { it.delete() }
-    val outFile = File(updatesDir, "babofon-update.apk")
-
-    val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-      connectTimeout = 15_000
-      readTimeout = 30_000
-      instanceFollowRedirects = true
-      setRequestProperty("User-Agent", "Babofon-Android/${installedVersionName()}")
+    val shaUrl = release.sha256DownloadUrl
+    if (shaUrl.isNullOrBlank()) {
+      return@withContext ApkDownloadResult.Failed("Release is missing required SHA-256 checksum")
     }
-    try {
-      val code = conn.responseCode
-      if (code !in 200..299) {
-        return@withContext ApkDownloadResult.Failed("HTTP $code while downloading APK")
-      }
-      if (!GitHubUpdateCodec.isAllowedGitHubUrl(conn.url.toString())) {
-        return@withContext ApkDownloadResult.Failed("Blocked redirected non-GitHub URL")
-      }
-      val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
-      val digest = MessageDigest.getInstance("SHA-256")
-      var downloaded = 0L
-      var lastReportedPct = -1
+    if (!GitHubUpdateCodec.isAllowedGitHubUrl(shaUrl)) {
+      return@withContext ApkDownloadResult.Failed("Blocked untrusted checksum URL")
+    }
+    if (release.apkSizeBytes > MAX_APK_BYTES) {
+      return@withContext ApkDownloadResult.Failed("APK exceeds safe size limit")
+    }
 
-      conn.inputStream.use { input ->
-        FileOutputStream(outFile).use { output ->
-          val buffer = ByteArray(16 * 1024)
-          while (true) {
-            coroutineContext.ensureActive()
-            val read = input.read(buffer)
-            if (read == -1) break
-            if (read == 0) continue
-            output.write(buffer, 0, read)
-            digest.update(buffer, 0, read)
-            downloaded += read
-            if (total > 0L) {
-              val fraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-              val pct = (fraction * 100f).toInt()
-              if (pct != lastReportedPct) {
-                lastReportedPct = pct
-                onProgress(fraction)
+    apkMutex.withLock {
+      updatesStagingDir.mkdirs()
+      updatesStagingDir.listFiles()?.forEach { it.delete() }
+      val tmpFile = File(updatesStagingDir, "babofon-update.apk.tmp")
+
+      var conn: HttpURLConnection? = null
+      try {
+        conn = openValidatedConnection(
+          urlString = apkUrl,
+          connectTimeoutMs = 15_000,
+          readTimeoutMs = 30_000,
+          acceptHeader = "application/octet-stream",
+        )
+        val code = conn.responseCode
+        if (code !in 200..299) {
+          return@withContext ApkDownloadResult.Failed("HTTP $code while downloading APK")
+        }
+        val declaredLength = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
+        if (declaredLength > MAX_APK_BYTES) {
+          return@withContext ApkDownloadResult.Failed("APK exceeds safe size limit")
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        var downloaded = 0L
+        var exceededLimit = false
+
+        conn.inputStream.use { input ->
+          FileOutputStream(tmpFile).use { output ->
+            val buffer = ByteArray(16 * 1024)
+            var lastReportedPct = -1
+            while (true) {
+              coroutineContext.ensureActive()
+              val read = input.read(buffer)
+              if (read == -1) break
+              if (read == 0) continue
+              downloaded += read
+              if (downloaded > MAX_APK_BYTES) {
+                exceededLimit = true
+                break
+              }
+              output.write(buffer, 0, read)
+              digest.update(buffer, 0, read)
+              if (declaredLength > 0L) {
+                val fraction = (downloaded.toFloat() / declaredLength.toFloat()).coerceIn(0f, 1f)
+                val pct = (fraction * 100f).toInt()
+                if (pct != lastReportedPct) {
+                  lastReportedPct = pct
+                  onProgress(fraction)
+                }
               }
             }
           }
         }
-      }
 
-      if (downloaded == 0L || (total > 0L && downloaded != total)) {
-        outFile.delete()
-        return@withContext ApkDownloadResult.Failed("Incomplete APK download")
-      }
-
-      val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-      val shaUrl = release.sha256DownloadUrl
-      if (!shaUrl.isNullOrBlank()) {
-        if (!GitHubUpdateCodec.isAllowedGitHubUrl(shaUrl)) {
-          outFile.delete()
-          return@withContext ApkDownloadResult.Failed("Blocked untrusted checksum URL")
+        if (exceededLimit) {
+          return@withContext ApkDownloadResult.Failed("APK exceeds safe size limit")
         }
+
+        if (downloaded == 0L || (declaredLength > 0L && downloaded != declaredLength)) {
+          return@withContext ApkDownloadResult.Failed("Incomplete APK download")
+        }
+
+        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
         val shaText = fetchSmallText(shaUrl, maxBytes = 64 * 1024, acceptHeader = "text/plain").getOrNull()
         val expected = shaText?.let { GitHubUpdateCodec.extractSha256Token(it, release.apkAssetName ?: "apk") }
         if (expected == null || !expected.equals(actualSha, ignoreCase = true)) {
-          outFile.delete()
           return@withContext ApkDownloadResult.Failed("APK SHA-256 verification failed")
         }
-      }
 
-      val providerUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-      ApkDownloadResult.Ready(apkUri = providerUri)
-    } catch (ce: CancellationException) {
-      outFile.delete()
-      throw ce
-    } catch (err: Exception) {
-      outFile.delete()
-      ApkDownloadResult.Failed(err.message ?: "APK download failed")
-    } finally {
-      conn.disconnect()
+        val verifyError = verifyDownloadedApk(tmpFile)
+        if (verifyError != null) {
+          return@withContext ApkDownloadResult.Failed(verifyError)
+        }
+
+        updatesDir.mkdirs()
+        updatesDir.listFiles()?.forEach { it.delete() }
+        val outFile = File(updatesDir, "babofon-update.apk")
+        if (!tmpFile.renameTo(outFile)) {
+          tmpFile.copyTo(outFile, overwrite = true)
+          tmpFile.delete()
+          val reverifyError = verifyDownloadedApk(outFile)
+          if (reverifyError != null) {
+            outFile.delete()
+            return@withContext ApkDownloadResult.Failed(reverifyError)
+          }
+        }
+
+        val providerUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        ApkDownloadResult.Ready(apkUri = providerUri)
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (err: Exception) {
+        ApkDownloadResult.Failed(err.message ?: "APK download failed")
+      } finally {
+        conn?.disconnect()
+        if (tmpFile.exists()) {
+          tmpFile.delete()
+        }
+      }
     }
+  }
+
+  private fun openValidatedConnection(
+    urlString: String,
+    connectTimeoutMs: Int,
+    readTimeoutMs: Int,
+    acceptHeader: String,
+  ): HttpURLConnection {
+    var currentUrl = urlString
+    for (hop in 0..MAX_REDIRECT_HOPS) {
+      require(GitHubUpdateCodec.isAllowedGitHubUrl(currentUrl)) { "Untrusted host URL" }
+      val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+        connectTimeout = connectTimeoutMs
+        readTimeout = readTimeoutMs
+        useCaches = false
+        instanceFollowRedirects = false
+        setRequestProperty("Accept", acceptHeader)
+        setRequestProperty("Cache-Control", "no-cache")
+        setRequestProperty("User-Agent", "Babofon-Android/${installedVersionName()}")
+      }
+      val code = try {
+        conn.responseCode
+      } catch (err: Exception) {
+        conn.disconnect()
+        throw err
+      }
+      if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+        val location = conn.getHeaderField("Location")
+        conn.disconnect()
+        if (location.isNullOrBlank()) error("Redirect missing Location header")
+        if (hop == MAX_REDIRECT_HOPS) error("Too many redirects")
+        currentUrl = URL(URL(currentUrl), location).toString()
+        continue
+      }
+      return conn
+    }
+    error("Too many redirects")
   }
 
   private fun fetchSmallText(
@@ -272,32 +461,26 @@ class GitHubUpdateRepository @Inject constructor(
     maxBytes: Int,
     acceptHeader: String,
   ): Result<String> = runCatching {
-    require(GitHubUpdateCodec.isAllowedGitHubUrl(urlString)) { "Untrusted host URL" }
-    val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-      connectTimeout = 10_000
-      readTimeout = 15_000
-      useCaches = false
-      instanceFollowRedirects = true
-      setRequestProperty("Accept", acceptHeader)
-      setRequestProperty("Cache-Control", "no-cache")
-      setRequestProperty("User-Agent", "Babofon-Android/${installedVersionName()}")
-    }
+    val conn = openValidatedConnection(
+      urlString = urlString,
+      connectTimeoutMs = 10_000,
+      readTimeoutMs = 15_000,
+      acceptHeader = acceptHeader,
+    )
     try {
       val code = conn.responseCode
       if (code !in 200..299) {
         error("HTTP $code")
       }
-      require(GitHubUpdateCodec.isAllowedGitHubUrl(conn.url.toString())) { "Untrusted redirect URL" }
-      val stream = conn.inputStream
-      val bytes = stream.readNBytesCompat(maxBytes)
+      val bytes = conn.inputStream.use { it.readNBytesCompat(maxBytes) }
       String(bytes, Charsets.UTF_8)
     } finally {
       conn.disconnect()
     }
   }
 
-  private fun java.io.InputStream.readNBytesCompat(maxBytes: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
+  private fun InputStream.readNBytesCompat(maxBytes: Int): ByteArray {
+    val out = ByteArrayOutputStream()
     val buf = ByteArray(8 * 1024)
     var total = 0
     while (true) {

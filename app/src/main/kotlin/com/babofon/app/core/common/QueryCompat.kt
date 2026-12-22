@@ -3,6 +3,7 @@ package com.babofon.app.core.common
 import android.content.BroadcastReceiver
 import android.content.ContentResolver
 import android.database.Cursor
+import android.database.CursorWrapper
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,10 +54,20 @@ fun ContentResolver.queryPagedCompat(
   return try {
     query(uri, projection, selection, selectionArgs, limitedSort)
   } catch (_: RuntimeException) {
-    query(uri, projection, selection, selectionArgs, sortOrder)?.also { cursor ->
-      if (offset > 0 && !cursor.moveToPosition(offset - 1)) {
+    query(uri, projection, selection, selectionArgs, sortOrder)?.let { cursor ->
+      val safeOffset = offset.coerceAtLeast(0)
+      val safeLimit = limit.coerceAtLeast(0)
+      val cappedEnd = minOf(cursor.count, safeOffset + safeLimit)
+      if (safeOffset > 0 && !cursor.moveToPosition(safeOffset - 1)) {
         cursor.moveToLast()
         cursor.moveToNext()
+      }
+      object : CursorWrapper(cursor) {
+        override fun getCount(): Int = (cappedEnd - safeOffset).coerceAtLeast(0)
+        override fun moveToNext(): Boolean {
+          if (position + 1 >= cappedEnd) return false
+          return super.moveToNext()
+        }
       }
     }
   }

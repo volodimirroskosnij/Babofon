@@ -155,7 +155,7 @@ fun BlocklistScreen(
             )
             Button(
               onClick = {
-                viewModel.dialerRoleIntent()?.let { runCatching { roleLauncher.launch(it) } }
+                runCatching { roleLauncher.launch(viewModel.dialerRoleIntent()) }
               },
             ) {
               Text(stringResource(R.string.onboarding_role_set))

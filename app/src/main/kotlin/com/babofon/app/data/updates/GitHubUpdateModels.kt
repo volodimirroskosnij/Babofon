@@ -3,13 +3,15 @@ package com.babofon.app.data.updates
 import androidx.compose.runtime.Immutable
 import com.babofon.app.ui.theme.RemoteManifestData
 import org.json.JSONObject
+import java.net.URI
+import java.net.URL
+import java.util.Locale
 
 const val DEFAULT_GITHUB_REPO = "volodimirroskosnij/Babofon"
 const val DEFAULT_GITHUB_URL = "https://github.com/$DEFAULT_GITHUB_REPO"
 
 @Immutable
 data class GitHubReleaseInfo(
-  val tagName: String,
   val versionName: String,
   val changelog: String,
   val apkDownloadUrl: String?,
@@ -21,6 +23,15 @@ data class GitHubReleaseInfo(
 object GitHubUpdateCodec {
 
   private val REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+  private val ALLOWED_GITHUB_HOSTS = setOf(
+    "github.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+  )
+  private val DNS_LABEL_REGEX = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 
   private fun JSONObject.optCleanString(key: String): String =
     if (isNull(key)) "" else optString(key).trim()
@@ -33,14 +44,22 @@ object GitHubUpdateCodec {
 
   fun isAllowedGitHubUrl(url: String): Boolean {
     val clean = url.trim()
-    if (!clean.startsWith("https://")) return false
-    val host = clean.removePrefix("https://").substringBefore('/').substringBefore(':').lowercase()
-    return host == "github.com" ||
-      host == "api.github.com" ||
-      host == "raw.githubusercontent.com" ||
-      host == "objects.githubusercontent.com" ||
-      host == "release-assets.githubusercontent.com" ||
-      host.endsWith(".githubusercontent.com")
+    if (clean.isEmpty() || clean.any { it.isISOControl() || it.isWhitespace() }) return false
+    val uri = runCatching { URI(clean) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    if (uri.rawUserInfo != null || uri.userInfo != null) return false
+    if (uri.port != -1 && uri.port != 443) return false
+    val uriHost = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+    val parsedUrl = runCatching { URL(clean) }.getOrNull() ?: return false
+    val urlHost = parsedUrl.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+    if (uriHost.isEmpty() || uriHost != urlHost) return false
+    if (uriHost in ALLOWED_GITHUB_HOSTS) return true
+    if (uriHost.endsWith(".githubusercontent.com")) {
+      val prefix = uriHost.removeSuffix(".githubusercontent.com")
+      val labels = prefix.split('.')
+      return labels.isNotEmpty() && labels.all { DNS_LABEL_REGEX.matches(it) }
+    }
+    return false
   }
 
   fun parseLatestRelease(jsonRaw: String): GitHubReleaseInfo? = runCatching {
@@ -82,7 +101,6 @@ object GitHubUpdateCodec {
     }
 
     GitHubReleaseInfo(
-      tagName = tag,
       versionName = version,
       changelog = body,
       apkDownloadUrl = apkUrl,

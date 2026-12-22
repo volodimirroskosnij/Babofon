@@ -77,6 +77,9 @@
     <string name="lang_uk">Українська</string>
     <string name="settings_sim_section">Dual SIM</string>
     <string name="settings_default_sim">SIM за замовчуванням</string>
+    <string name="settings_calls_section">Дзвінки</string>
+    <string name="settings_silent_unknown_title">Тихий режим для невідомих номерів</string>
+    <string name="settings_silent_unknown_desc">Автоматично ігнорувати вхідні дзвінки не з контактів і приховані номери (без звуку, спалаху й пропущених)</string>
     <string name="settings_roles_section">Системні ролі та дозволи</string>
     <string name="settings_diagnostics">Чорний список і бекап</string>
 
@@ -131,6 +134,7 @@
     <string name="call_status_holding">На утриманні</string>
     <string name="call_status_disconnecting">Завершення…</string>
     <string name="call_status_disconnected">Дзвінок завершено</string>
+    <string name="call_status_ignored">Проігноровано</string>
     <string name="call_status_select_sim">Оберіть SIM</string>
     <string name="call_action_answer">Відповісти</string>
     <string name="call_action_ignore">Ігнорувати</string>
@@ -165,8 +169,16 @@
     <string name="call_detail_delete">Видалити з історії</string>
     <string name="notif_channel_incoming">Вхідні дзвінки</string>
     <string name="notif_channel_ongoing">Активні дзвінки</string>
+    <string name="notif_channel_missed">Пропущені дзвінки</string>
     <string name="notif_incoming_call">Вхідний дзвінок</string>
     <string name="notif_ongoing_call">Триває дзвінок</string>
+    <string name="notif_missed_call_title">Пропущений дзвінок</string>
+    <plurals name="notif_missed_calls_title">
+        <item quantity="one">%1$d пропущений дзвінок</item>
+        <item quantity="few">%1$d пропущені дзвінки</item>
+        <item quantity="many">%1$d пропущених дзвінків</item>
+        <item quantity="other">%1$d пропущених дзвінків</item>
+    </plurals>
 
     <!-- SMS-повідомлення -->
     <string name="sms_tab_all">Усі</string>
@@ -289,8 +301,25 @@
     <string name="backup_exporting">Створення копії…</string>
     <string name="backup_restoring">Відновлення даних…</string>
     <string name="backup_export_done">Копію збережено — Контакти: %1$d, SMS: %2$d, дзвінки: %3$d, у ЧС: %4$d.</string>
+    <string name="backup_export_encrypted_done">Зашифровану копію збережено (AES-256) — Контакти: %1$d, SMS: %2$d, дзвінки: %3$d, у ЧС: %4$d.</string>
     <string name="backup_restore_done">Відновлено — Контакти: +%1$d, SMS: +%2$d, дзвінки: +%3$d, у ЧС: +%4$d (пропущено дублікатів: %5$d).</string>
     <string name="backup_sms_role_note">Примітка: для відновлення SMS потрібна роль SMS за замовчуванням.</string>
+    <string name="backup_unencrypted_note">Під час експорту можна захистити бекап паролем (AES-256-GCM). Без пароля .zip зберігається у відкритому вигляді.</string>
+    <string name="backup_password_export_title">Захистити бекап паролем?</string>
+    <string name="backup_password_export_body">Введіть пароль для шифрування AES-256 або залиште поле порожнім, щоб створити звичайний .zip. Запам\'ятайте пароль — відновити його неможливо.</string>
+    <string name="backup_password_hint">Пароль (необов\'язково)</string>
+    <string name="backup_password_restore_hint">Пароль</string>
+    <string name="backup_password_confirm_hint">Підтвердіть пароль</string>
+    <string name="backup_password_show">Показати</string>
+    <string name="backup_password_hide">Сховати</string>
+    <string name="backup_password_too_short">Пароль має містити щонайменше 8 символів.</string>
+    <string name="backup_password_mismatch">Паролі не співпадають.</string>
+    <string name="backup_password_interrupted">Зашифрований експорт перервано до збереження. Повторіть спробу та введіть пароль ще раз.</string>
+    <string name="backup_export_without_password">Без пароля</string>
+    <string name="backup_export_with_password">Зашифрувати</string>
+    <string name="backup_password_restore_title">Зашифрована резервна копія</string>
+    <string name="backup_password_restore_body">Введіть пароль, яким було захищено цей файл резервної копії.</string>
+    <string name="backup_password_wrong">Невірний пароль або пошкоджений файл.</string>
     <string name="backup_error">Помилка резервного копіювання: %1$s</string>
     <string name="backup_error_unknown">Невідома помилка резервного копіювання</string>
 
@@ -332,7 +361,7 @@
     <string name="app_whats_new_title">Що нового у v%1$s</string>
     <string name="whats_new_ok">Зрозуміло</string>
     <string name="github_update_confirm_message">Нова версія v%1$s готова до завантаження й встановлення.</string>
-    <string name="app_whats_new_fallback">• Виправлено ігнорування вхідних дзвінків і керування сповіщеннями\n• Посилено перевірку оновлень APK і збереження тем після оновлення\n• Покращено стабільність журналу викликів, SMS та інтерфейсу</string>
+    <string name="app_whats_new_fallback">• При ігноруванні дзвінка вимикається спалах ліхтарика, не приходить сповіщення про пропущений, а в історії з\'являється позначка «Проігноровано»\n• Додано тихий режим для незнайомих номерів та опційне шифрування резервних копій паролем (AES-256-GCM)\n• Посилено безпеку оновлень APK, резервних копій, CI/CD та виправлено баги дзвінків, SMS і контактів</string>
     <string name="github_update_available">Доступне оновлення: v%1$s</string>
     <string name="github_update_dialog_title">Оновлення v%1$s</string>
     <string name="github_update_download_btn">Завантажити й встановити</string>

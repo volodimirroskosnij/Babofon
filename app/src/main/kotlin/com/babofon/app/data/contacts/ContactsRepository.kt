@@ -257,6 +257,58 @@ class ContactsRepository @Inject constructor(
     pickBestPhoneMatch(candidates, queryE164)
   }
 
+  /**
+   * Checks whether an incoming caller matches any saved contact (Room cache + live PhoneLookup fallback).
+   * Returns `true` when READ_CONTACTS is missing so silent-unknown filtering fails safe.
+   */
+  suspend fun checkIncomingCallerKnown(rawNumber: String): Pair<Boolean, ContactPhoneEntity?> =
+    withContext(Dispatchers.IO) {
+      if (!hasReadContacts()) return@withContext true to null
+      val clean = rawNumber.trim()
+      if (clean.isEmpty()) return@withContext false to null
+
+      val cached = findContactByPhone(clean)
+      if (cached != null) return@withContext true to cached
+
+      val liveMatch = lookupSystemContactByPhone(clean)
+      if (liveMatch != null) return@withContext true to liveMatch
+      false to null
+    }
+
+  private fun lookupSystemContactByPhone(rawNumber: String): ContactPhoneEntity? = runCatching {
+    val lookupUri = Uri.withAppendedPath(
+      ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+      Uri.encode(rawNumber),
+    )
+    resolver.query(
+      lookupUri,
+      arrayOf(
+        ContactsContract.PhoneLookup.CONTACT_ID,
+        ContactsContract.PhoneLookup.DISPLAY_NAME,
+        ContactsContract.PhoneLookup.PHOTO_URI,
+        ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
+      ),
+      null,
+      null,
+      null,
+    )?.use { cursor ->
+      if (!cursor.moveToFirst()) return@use null
+      val contactId = cursor.getLong(0)
+      val name = cursor.getString(1)?.trim().orEmpty()
+      val photo = cursor.getString(2)?.takeIf { it.isNotBlank() }
+        ?: cursor.getString(3)?.takeIf { it.isNotBlank() }
+      val analyzed = normalizer.analyze(rawNumber)
+      ContactPhoneEntity(
+        contactId = contactId,
+        rawNumber = rawNumber,
+        e164 = analyzed.e164,
+        comparisonKey = analyzed.comparisonKey,
+        displayName = name.ifBlank { analyzed.formatted.ifBlank { rawNumber } },
+        photoUri = photo,
+      )
+    }
+  }.getOrNull()
+
   suspend fun findContactsForRawNumbers(rawNumbers: List<String>): Map<String, ContactPhoneEntity> =
     withContext(Dispatchers.IO) {
       ensureObserverStarted()
@@ -419,10 +471,8 @@ class ContactsRepository @Inject constructor(
           deletedIds.forEach { existingById[it]?.photoUri?.let(invalidatedPhotoUris::add) }
           changedEntities.forEach { updated ->
             val oldUri = existingById[updated.contactId]?.photoUri
-            if (oldUri != updated.photoUri) {
-              oldUri?.let(invalidatedPhotoUris::add)
-              updated.photoUri?.let(invalidatedPhotoUris::add)
-            }
+            oldUri?.let(invalidatedPhotoUris::add)
+            updated.photoUri?.let(invalidatedPhotoUris::add)
           }
 
           if (deletedIds.isNotEmpty()) {
@@ -585,7 +635,6 @@ class ContactsRepository @Inject constructor(
                         number = formatted,
                         label = PhoneLabel.fromAndroidType(type),
                         customLabel = custom,
-                        dataId = dataId,
                         androidType = type,
                       ),
                     )
@@ -609,7 +658,6 @@ class ContactsRepository @Inject constructor(
                         address = data1,
                         label = EmailLabel.fromAndroidType(type),
                         customLabel = custom,
-                        dataId = dataId,
                         androidType = type,
                       ),
                     )
@@ -968,6 +1016,7 @@ class ContactsRepository @Inject constructor(
     val results = runCatching {
       resolver.applyBatch(ContactsContract.AUTHORITY, ops)
     }.getOrNull() ?: return@withContext null
+    cleanupTempCroppedPhoto(draft.photoUri)
     val rawUri = results.firstOrNull()?.uri
     val rawId = rawUri?.let { ContentUris.parseId(it) }
     val contactId = rawId?.let { lookupContactIdForRaw(it) }
@@ -1000,6 +1049,7 @@ class ContactsRepository @Inject constructor(
       )
       val results = runCatching { resolver.applyBatch(ContactsContract.AUTHORITY, ops) }.getOrNull()
         ?: return@withContext false
+      cleanupTempCroppedPhoto(draft.photoUri)
       val newRawId = results.firstOrNull()?.uri?.let { ContentUris.parseId(it) }
       if (newRawId != null && existingRawId != null) {
         val aggOps = arrayListOf(
@@ -1092,6 +1142,7 @@ class ContactsRepository @Inject constructor(
         true
       }.getOrDefault(false)
       if (ok) {
+        cleanupTempCroppedPhoto(draft.photoUri)
         if (shouldReplacePhoto) {
           ContactPhotoLoader.clear()
         }
@@ -1152,6 +1203,20 @@ class ContactsRepository @Inject constructor(
     } else {
       null
     }
+
+  fun cleanupTempCroppedPhoto(uriString: String?) {
+    if (uriString.isNullOrBlank()) return
+    runCatching {
+      val parsed = Uri.parse(uriString)
+      if (!parsed.scheme.equals("file", ignoreCase = true)) return
+      val path = parsed.path ?: return
+      val target = java.io.File(path).canonicalFile
+      val cacheRoot = context.cacheDir.canonicalFile
+      if (target.parentFile == cacheRoot && target.name.startsWith("cropped_contact_") && target.name.endsWith(".jpg")) {
+        target.delete()
+      }
+    }
+  }
 
   private fun appendDraftInsertOperations(
     ops: ArrayList<ContentProviderOperation>,

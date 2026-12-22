@@ -359,7 +359,7 @@ private fun ContactDetailContent(
             Column(modifier = Modifier.weight(1f)) {
               Text(text = phone.number, style = MaterialTheme.typography.bodyLarge)
               Text(
-                text = phoneLabelText(phone.label),
+                text = phone.customLabel?.takeIf { it.isNotBlank() } ?: phoneLabelText(phone.label),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -398,7 +398,7 @@ private fun ContactDetailContent(
             Column {
               Text(text = email.address, style = MaterialTheme.typography.bodyLarge)
               Text(
-                text = emailLabelText(email.label),
+                text = email.customLabel?.takeIf { it.isNotBlank() } ?: emailLabelText(email.label),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

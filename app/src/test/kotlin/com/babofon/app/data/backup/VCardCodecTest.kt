@@ -117,4 +117,21 @@ class VCardCodecTest {
     assertEquals("😀", parsed.first().lastName)
     assertEquals(PhoneLabel.OTHER, parsed.first().phones.first().label)
   }
+
+  @Test
+  fun parseAll_handlesLargeFoldedLineInLinearTimeAndCapsLength() {
+    val folded = buildString {
+      appendLine("BEGIN:VCARD")
+      appendLine("VERSION:3.0")
+      appendLine("FN:Stress Test")
+      append("NOTE:start")
+      repeat(50_000) { append("\n a") }
+      appendLine()
+      appendLine("END:VCARD")
+    }
+    val parsed = VCardCodec.parseAll(folded)
+    assertEquals(1, parsed.size)
+    assertEquals("Stress", parsed.first().firstName)
+    assert(parsed.first().note.length <= 32_768)
+  }
 }

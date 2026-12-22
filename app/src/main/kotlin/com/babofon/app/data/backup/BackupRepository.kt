@@ -26,12 +26,16 @@ import com.babofon.app.feature.contacts.model.ContactAccount
 import com.babofon.app.feature.contacts.model.ContactDetail
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -62,12 +66,36 @@ class BackupRepository @Inject constructor(
       "calllog.json",
       "contacts.vcf",
     )
-    private const val MAX_ENTRY_BYTES = 25 * 1024 * 1024
-    private const val MAX_TOTAL_BYTES = 64 * 1024 * 1024
-    private const val MAX_ZIP_ENTRIES = 64
+    private const val MAX_ENTRY_BYTES = 12 * 1024 * 1024
+    private const val MAX_TOTAL_BYTES = 24 * 1024 * 1024
+    private const val MAX_ZIP_ENTRIES = 16
+    private const val MAX_RESTORE_BLOCKED = 5_000
+    private const val MAX_RESTORE_CALLS = 50_000
+    private const val MAX_RESTORE_SMS = 50_000
+    private const val MAX_RESTORE_THREAD_META = 5_000
+    private val THEME_PACK_ID_REGEX = Regex("^[A-Za-z0-9_.-]{1,64}$")
+    private val ALLOWED_RESTORE_SMS_TYPES = setOf(
+      Telephony.Sms.MESSAGE_TYPE_INBOX,
+      Telephony.Sms.MESSAGE_TYPE_SENT,
+      Telephony.Sms.MESSAGE_TYPE_FAILED,
+    )
+    private val ALLOWED_RESTORE_CALL_TYPES = setOf(
+      CallLog.Calls.INCOMING_TYPE,
+      CallLog.Calls.OUTGOING_TYPE,
+      CallLog.Calls.MISSED_TYPE,
+      CallLog.Calls.REJECTED_TYPE,
+      CallLog.Calls.BLOCKED_TYPE,
+      CallLog.Calls.ANSWERED_EXTERNALLY_TYPE,
+    )
+    private val ALLOWED_RESTORE_PRESENTATIONS = setOf(
+      CallLog.Calls.PRESENTATION_ALLOWED,
+      CallLog.Calls.PRESENTATION_RESTRICTED,
+      CallLog.Calls.PRESENTATION_UNKNOWN,
+      CallLog.Calls.PRESENTATION_PAYPHONE,
+    )
   }
 
-  suspend fun exportToZip(outputUri: Uri): BackupExportSummary = withContext(Dispatchers.IO) {
+  suspend fun exportToZip(outputUri: Uri, password: CharArray? = null): BackupExportSummary = withContext(Dispatchers.IO) {
     contactsRepository.syncFromSystem()
     val contacts = contactsRepository.getAllContactDetails()
     val smsList = loadAllSmsForBackup()
@@ -99,6 +127,7 @@ class BackupRepository @Inject constructor(
       snowfallEnabled = settings.snowfallEnabled,
       garlandEnabled = settings.garlandEnabled,
       smsComposeWarningEnabled = settings.smsComposeWarningEnabled,
+      silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled,
     )
 
     val manifest = JSONObject().apply {
@@ -113,19 +142,35 @@ class BackupRepository @Inject constructor(
     val outStream = context.contentResolver.openOutputStream(outputUri)
       ?: error("Cannot open output stream")
 
-    ZipOutputStream(BufferedOutputStream(outStream)).use { zip ->
-      fun writeEntry(name: String, content: String) {
-        zip.putNextEntry(ZipEntry(name))
-        zip.write(content.toByteArray(Charsets.UTF_8))
-        zip.closeEntry()
-      }
+    val writeZipTo: (OutputStream) -> Unit = { targetStream ->
+      ZipOutputStream(targetStream).use { zip ->
+        fun writeEntry(name: String, content: String) {
+          zip.putNextEntry(ZipEntry(name))
+          zip.write(content.toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+        }
 
-      writeEntry("manifest.json", manifest)
-      writeEntry("settings.json", BackupJsonCodec.encodeSettings(settingsPayload))
-      writeEntry("blocklist.json", BackupJsonCodec.encodeBlocklist(blockedList))
-      writeEntry("sms.json", BackupJsonCodec.encodeSms(smsList))
-      writeEntry("calllog.json", BackupJsonCodec.encodeCalls(callList))
-      writeEntry("contacts.vcf", VCardCodec.encodeAll(contacts))
+        writeEntry("manifest.json", manifest)
+        writeEntry("settings.json", BackupJsonCodec.encodeSettings(settingsPayload))
+        writeEntry("blocklist.json", BackupJsonCodec.encodeBlocklist(blockedList))
+        writeEntry("sms.json", BackupJsonCodec.encodeSms(smsList))
+        writeEntry("calllog.json", BackupJsonCodec.encodeCalls(callList))
+        writeEntry("contacts.vcf", VCardCodec.encodeAll(contacts))
+      }
+    }
+
+    val encrypt = password != null && password.isNotEmpty()
+    BufferedOutputStream(outStream).use { bufferedOut ->
+      if (encrypt) {
+        val pwdCopy = password!!.copyOf()
+        try {
+          BackupCrypto.encryptToStream(bufferedOut, pwdCopy, writePlaintext = writeZipTo)
+        } finally {
+          pwdCopy.fill('\u0000')
+        }
+      } else {
+        writeZipTo(bufferedOut)
+      }
     }
 
     BackupExportSummary(
@@ -133,31 +178,69 @@ class BackupRepository @Inject constructor(
       smsCount = smsList.size,
       callsCount = callList.size,
       blockedCount = blockedList.size,
+      isEncrypted = encrypt,
     )
   }
 
-  suspend fun restoreFromZip(inputUri: Uri): BackupRestoreSummary = withContext(Dispatchers.IO) {
+  suspend fun restoreFromZip(inputUri: Uri, password: CharArray? = null): BackupRestoreSummary = withContext(Dispatchers.IO) {
     val entries = HashMap<String, String>()
     val inStream = context.contentResolver.openInputStream(inputUri)
       ?: error("Cannot open backup file")
 
-    ZipInputStream(BufferedInputStream(inStream)).use { zip ->
-      var totalBytesRead = 0
-      var entryCount = 0
-      var entry = zip.nextEntry
-      while (entry != null) {
-        entryCount++
-        if (entryCount > MAX_ZIP_ENTRIES) {
-          throw IllegalArgumentException("Backup archive has too many entries")
+    BufferedInputStream(inStream).use { bufferedIn ->
+      bufferedIn.mark(BackupCrypto.MAGIC_LENGTH + 4)
+      val prefix = ByteArray(BackupCrypto.MAGIC_LENGTH)
+      var prefixRead = 0
+      while (prefixRead < prefix.size) {
+        val r = bufferedIn.read(prefix, prefixRead, prefix.size - prefixRead)
+        if (r == -1) break
+        prefixRead += r
+      }
+      bufferedIn.reset()
+
+      var decryptedBytes: ByteArray? = null
+      val zipSource = if (BackupCrypto.isEncryptedHeader(prefix, prefixRead)) {
+        if (password == null || password.isEmpty()) {
+          throw BackupPasswordRequiredException()
         }
-        val entryName = entry.name
-        if (!entry.isDirectory && entryName in ALLOWED_ENTRIES) {
-          val bytes = readBoundedBytes(zip, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - totalBytesRead)
-          totalBytesRead += bytes.size
-          entries[entryName] = bytes.toString(Charsets.UTF_8)
+        val pwdCopy = password.copyOf()
+        decryptedBytes = try {
+          BackupCrypto.decryptToBytes(bufferedIn, pwdCopy)
+        } finally {
+          pwdCopy.fill('\u0000')
         }
-        zip.closeEntry()
-        entry = zip.nextEntry
+        ByteArrayInputStream(decryptedBytes)
+      } else {
+        bufferedIn
+      }
+
+      try {
+        ZipInputStream(zipSource).use { zip ->
+          var totalBytesRead = 0
+          var entryCount = 0
+          var entry = zip.nextEntry
+          while (entry != null) {
+            coroutineContext.ensureActive()
+            entryCount++
+            if (entryCount > MAX_ZIP_ENTRIES) {
+              throw IllegalArgumentException("Backup archive has too many entries")
+            }
+            val entryName = entry.name
+            if (entry.isDirectory || entryName !in ALLOWED_ENTRIES) {
+              throw IllegalArgumentException("Unexpected entry in backup archive")
+            }
+            if (entries.containsKey(entryName)) {
+              throw IllegalArgumentException("Duplicate entry in backup archive")
+            }
+            val bytes = readBoundedBytes(zip, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - totalBytesRead)
+            totalBytesRead += bytes.size
+            entries[entryName] = bytes.toString(Charsets.UTF_8)
+            zip.closeEntry()
+            entry = zip.nextEntry
+          }
+        }
+      } finally {
+        decryptedBytes?.fill(0)
       }
     }
 
@@ -176,16 +259,21 @@ class BackupRepository @Inject constructor(
     var localeNeedsRecreate = false
 
     // 1. Settings
-    val settingsPayload = entries["settings.json"]?.let { runCatching { BackupJsonCodec.decodeSettings(it) }.getOrNull() }
+    val settingsPayload = entries.remove("settings.json")
+      ?.let { runCatching { BackupJsonCodec.decodeSettings(it, maxThreadMeta = MAX_RESTORE_THREAD_META) }.getOrNull() }
     if (settingsPayload != null) {
       runCatching { appPreferences.setThemeMode(ThemeMode.valueOf(settingsPayload.themeMode)) }
       runCatching { appPreferences.setDefaultSim(DefaultSimPreference.valueOf(settingsPayload.defaultSim)) }
       appPreferences.setEnlargedContactPhoto(settingsPayload.enlargedContactPhoto)
-      settingsPayload.themePackId?.takeIf { it.isNotBlank() }?.let { appPreferences.setThemePackId(it) }
+      settingsPayload.themePackId
+        ?.trim()
+        ?.takeIf { THEME_PACK_ID_REGEX.matches(it) }
+        ?.let { appPreferences.setThemePackId(it) }
       appPreferences.setFestiveBackgroundEnabled(settingsPayload.festiveBackgroundEnabled)
       appPreferences.setSnowfallEnabled(settingsPayload.snowfallEnabled)
       appPreferences.setGarlandEnabled(settingsPayload.garlandEnabled)
       appPreferences.setSmsComposeWarningEnabled(settingsPayload.smsComposeWarningEnabled)
+      appPreferences.setSilentUnknownCallersEnabled(settingsPayload.silentUnknownCallersEnabled)
       if (settingsPayload.hasAccountPref) {
         appPreferences.setPreferredAccount(settingsPayload.preferredAccountName, settingsPayload.preferredAccountType)
       }
@@ -199,7 +287,9 @@ class BackupRepository @Inject constructor(
     }
 
     // 2. Blocklist
-    val blockedNumbers = entries["blocklist.json"]?.let { runCatching { BackupJsonCodec.decodeBlocklist(it) }.getOrNull() }.orEmpty()
+    val blockedNumbers = entries.remove("blocklist.json")
+      ?.let { runCatching { BackupJsonCodec.decodeBlocklist(it, maxItems = MAX_RESTORE_BLOCKED) }.getOrNull() }
+      .orEmpty()
     if (blockedNumbers.isNotEmpty() && blocklistRepository.canManageBlocklist()) {
       val distinctClean = blockedNumbers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
       val intraFileDuplicates = blockedNumbers.size - distinctClean.size
@@ -214,7 +304,7 @@ class BackupRepository @Inject constructor(
     }
 
     // 3. Contacts (.vcf) with deduplication
-    val vcfContent = entries["contacts.vcf"]
+    val vcfContent = entries.remove("contacts.vcf")
     if (!vcfContent.isNullOrBlank()) {
       contactsRepository.syncFromSystem()
       val drafts = VCardCodec.parseAll(vcfContent)
@@ -228,19 +318,30 @@ class BackupRepository @Inject constructor(
         null
       } ?: accounts.firstOrNull { it.accountType == "com.google" } ?: ContactAccount(null, null)
 
+      val region = normalizer.defaultRegion()
       val fingerprints = buildExistingContactFingerprints(contactsRepository.getAllContactDetails())
 
       for (draft in drafts) {
-        val phoneKeys = draft.phones.mapNotNull { p ->
-          normalizer.comparisonKey(p.number).takeIf { it.isNotEmpty() }
+        val analyzedPhones = draft.phones.mapNotNull { p ->
+          val analyzed = normalizer.analyze(p.number, region)
+          analyzed.takeIf { it.comparisonKey.isNotEmpty() }
         }
         val nameKey = listOf(draft.firstName, draft.lastName).filter { it.isNotBlank() }.joinToString(" ").trim().lowercase()
         val emailKeys = draft.emails.map { it.address.trim().lowercase() }.filter { it.isNotEmpty() }
 
-        val phoneDup = phoneKeys.isNotEmpty() && phoneKeys.any { it in fingerprints.phones }
+        val phoneDup = analyzedPhones.isNotEmpty() && analyzedPhones.any { ap ->
+          val existingE164s = fingerprints.e164ByPhoneKey[ap.comparisonKey]
+          if (ap.comparisonKey !in fingerprints.phones) {
+            false
+          } else if (existingE164s.isNullOrEmpty() || !ap.e164.startsWith("+")) {
+            true
+          } else {
+            existingE164s.any { !normalizer.hasConflictingE164(ap.e164, it) }
+          }
+        }
         val nameEmailDup = nameKey.isNotEmpty() && when {
           emailKeys.isNotEmpty() -> emailKeys.any { (nameKey to it) in fingerprints.nameEmailPairs }
-          phoneKeys.isEmpty() -> nameKey in fingerprints.phonelessNames
+          analyzedPhones.isEmpty() -> nameKey in fingerprints.phonelessNames
           else -> false
         }
 
@@ -250,9 +351,14 @@ class BackupRepository @Inject constructor(
           val created = contactsRepository.createContact(draft.copy(account = targetAccount), syncAfter = false)
           if (created != null) {
             contactsAdded++
-            fingerprints.phones.addAll(phoneKeys)
+            analyzedPhones.forEach { ap ->
+              fingerprints.phones.add(ap.comparisonKey)
+              if (ap.e164.startsWith("+")) {
+                fingerprints.e164ByPhoneKey.getOrPut(ap.comparisonKey) { HashSet() }.add(ap.e164)
+              }
+            }
             if (nameKey.isNotEmpty()) {
-              if (emailKeys.isEmpty() && phoneKeys.isEmpty()) {
+              if (emailKeys.isEmpty() && analyzedPhones.isEmpty()) {
                 fingerprints.phonelessNames.add(nameKey)
               }
               emailKeys.forEach { fingerprints.nameEmailPairs.add(nameKey to it) }
@@ -266,9 +372,10 @@ class BackupRepository @Inject constructor(
     }
 
     // 4. Call Log with deduplication
-    val callsJson = entries["calllog.json"]
+    val callsJson = entries.remove("calllog.json")
     if (!callsJson.isNullOrBlank() && permissionsManager.hasPermission(Manifest.permission.WRITE_CALL_LOG)) {
-      val callsToRestore = runCatching { BackupJsonCodec.decodeCalls(callsJson) }.getOrDefault(emptyList())
+      val callsToRestore = runCatching { BackupJsonCodec.decodeCalls(callsJson, maxItems = MAX_RESTORE_CALLS) }
+        .getOrDefault(emptyList())
       val existingKeys = loadAllCallsForBackup()
         .map { callKey(it.number, it.date, it.type, it.duration) }
         .toHashSet()
@@ -276,7 +383,15 @@ class BackupRepository @Inject constructor(
 
       val pendingValues = mutableListOf<ContentValues>()
       for (entry in callsToRestore) {
-        val key = callKey(entry.number, entry.date, entry.type, entry.duration)
+        if (entry.type !in ALLOWED_RESTORE_CALL_TYPES) continue
+        val safePresentation = if (entry.presentation in ALLOWED_RESTORE_PRESENTATIONS) {
+          entry.presentation
+        } else {
+          CallLog.Calls.PRESENTATION_ALLOWED
+        }
+        val safeDate = entry.date.coerceAtLeast(0L)
+        val safeDuration = entry.duration.coerceAtLeast(0L)
+        val key = callKey(entry.number, safeDate, entry.type, safeDuration)
         if (!existingKeys.add(key)) {
           duplicatesSkipped++
           continue
@@ -287,9 +402,9 @@ class BackupRepository @Inject constructor(
         pendingValues.add(
           ContentValues().apply {
             put(CallLog.Calls.NUMBER, entry.number)
-            put(CallLog.Calls.NUMBER_PRESENTATION, entry.presentation)
-            put(CallLog.Calls.DATE, entry.date)
-            put(CallLog.Calls.DURATION, entry.duration)
+            put(CallLog.Calls.NUMBER_PRESENTATION, safePresentation)
+            put(CallLog.Calls.DATE, safeDate)
+            put(CallLog.Calls.DURATION, safeDuration)
             put(CallLog.Calls.TYPE, entry.type)
             put(CallLog.Calls.NEW, 0)
             put(CallLog.Calls.IS_READ, 1)
@@ -309,10 +424,11 @@ class BackupRepository @Inject constructor(
     }
 
     // 5. SMS (requires ROLE_SMS)
-    val smsJson = entries["sms.json"]
+    val smsJson = entries.remove("sms.json")
     if (!smsJson.isNullOrBlank() && permissionsManager.snapshot().isDefaultSms) {
       val sha256 = MessageDigest.getInstance("SHA-256")
-      val smsToRestore = runCatching { BackupJsonCodec.decodeSms(smsJson) }.getOrDefault(emptyList())
+      val smsToRestore = runCatching { BackupJsonCodec.decodeSms(smsJson, maxItems = MAX_RESTORE_SMS) }
+        .getOrDefault(emptyList())
       val existingKeys = loadAllSmsForBackup()
         .map { smsKey(sha256, it.address, it.date, it.type, it.body) }
         .toHashSet()
@@ -320,7 +436,16 @@ class BackupRepository @Inject constructor(
 
       val pendingValues = mutableListOf<ContentValues>()
       for (entry in smsToRestore) {
-        val key = smsKey(sha256, entry.address, entry.date, entry.type, entry.body)
+        val cleanAddress = entry.address.trim()
+        if (cleanAddress.isEmpty() || entry.type !in ALLOWED_RESTORE_SMS_TYPES) continue
+        val safeDate = entry.date.coerceAtLeast(0L)
+        val safeRead = if (entry.read == 0) 0 else 1
+        val safeStatus = when (entry.status) {
+          Telephony.Sms.STATUS_COMPLETE -> Telephony.Sms.STATUS_COMPLETE
+          Telephony.Sms.STATUS_FAILED -> Telephony.Sms.STATUS_FAILED
+          else -> Telephony.Sms.STATUS_NONE
+        }
+        val key = smsKey(sha256, cleanAddress, safeDate, entry.type, entry.body)
         if (!existingKeys.add(key)) {
           duplicatesSkipped++
           continue
@@ -330,13 +455,13 @@ class BackupRepository @Inject constructor(
         }
         pendingValues.add(
           ContentValues().apply {
-            put(Telephony.Sms.ADDRESS, entry.address)
+            put(Telephony.Sms.ADDRESS, cleanAddress)
             put(Telephony.Sms.BODY, entry.body)
-            put(Telephony.Sms.DATE, entry.date)
+            put(Telephony.Sms.DATE, safeDate)
             put(Telephony.Sms.TYPE, entry.type)
-            put(Telephony.Sms.READ, entry.read)
+            put(Telephony.Sms.READ, safeRead)
             put(Telephony.Sms.SEEN, 1)
-            put(Telephony.Sms.STATUS, entry.status)
+            put(Telephony.Sms.STATUS, safeStatus)
             if (subId != null && subId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subId)
           },
         )
@@ -350,8 +475,13 @@ class BackupRepository @Inject constructor(
 
     // 6. Thread metadata (PIN / Archive / SIM pref)
     if (settingsPayload?.threadMeta?.isNotEmpty() == true && permissionsManager.isRoleHeld(PermissionsManager.ROLE_SMS)) {
-      val resolvedMeta = settingsPayload.threadMeta.mapNotNull { meta ->
-        if (meta.address.isBlank()) return@mapNotNull null
+      val boundedMeta = settingsPayload.threadMeta
+        .asSequence()
+        .filter { it.address.isNotBlank() }
+        .distinctBy { it.address.trim() }
+        .take(MAX_RESTORE_THREAD_META)
+        .toList()
+      val resolvedMeta = boundedMeta.mapNotNull { meta ->
         val tid = smsRepository.getOrCreateThreadId(meta.address)
         if (tid > 0L) {
           val existingDraft = smsThreadMetaDao.getByThreadId(tid)?.draftText.orEmpty()
@@ -359,7 +489,7 @@ class BackupRepository @Inject constructor(
             threadId = tid,
             isPinned = meta.isPinned,
             isArchived = meta.isArchived,
-            preferredSimSlot = meta.preferredSimSlot,
+            preferredSimSlot = meta.preferredSimSlot?.takeIf { it in 1..4 },
             draftText = existingDraft,
           )
         } else {
@@ -478,17 +608,24 @@ class BackupRepository @Inject constructor(
 
   private class ContactFingerprints(
     val phones: HashSet<String> = HashSet(),
+    val e164ByPhoneKey: HashMap<String, MutableSet<String>> = HashMap(),
     val phonelessNames: HashSet<String> = HashSet(),
     val nameEmailPairs: HashSet<Pair<String, String>> = HashSet(),
   )
 
   private fun buildExistingContactFingerprints(details: List<ContactDetail>): ContactFingerprints {
     val fp = ContactFingerprints()
+    val region = normalizer.defaultRegion()
     details.forEach { d ->
       val hasPhones = d.phones.isNotEmpty()
       d.phones.forEach { p ->
-        val k = normalizer.comparisonKey(p.number)
-        if (k.isNotEmpty()) fp.phones.add(k)
+        val analyzed = normalizer.analyze(p.number, region)
+        if (analyzed.comparisonKey.isNotEmpty()) {
+          fp.phones.add(analyzed.comparisonKey)
+          if (analyzed.e164.startsWith("+")) {
+            fp.e164ByPhoneKey.getOrPut(analyzed.comparisonKey) { HashSet() }.add(analyzed.e164)
+          }
+        }
       }
       val nameKeys = listOf(
         d.displayName,

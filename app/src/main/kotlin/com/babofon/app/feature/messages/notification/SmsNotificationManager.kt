@@ -6,10 +6,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
-import com.babofon.app.MainActivity
+import com.babofon.app.NotificationTrampolineActivity
 import com.babofon.app.R
 import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.data.sms.SmsSenderClassifier
@@ -128,8 +129,7 @@ class SmsNotificationManager @Inject constructor(
       messagingStyle.addMessage(text, ts, senderPerson)
     }
 
-    val openIntent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    val openIntent = NotificationTrampolineActivity.createIntent(context).apply {
       putExtra(EXTRA_OPEN_THREAD_ID, threadId)
       putExtra(EXTRA_OPEN_ADDRESS, address)
     }
@@ -163,6 +163,14 @@ class SmsNotificationManager @Inject constructor(
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    val markReadAction = NotificationCompat.Action.Builder(
+      0,
+      context.getString(R.string.sms_mark_read),
+      markReadPending,
+    )
+      .setAuthenticationRequired(true)
+      .build()
+
     val builder = NotificationCompat.Builder(context, CHANNEL_SMS)
       .setSmallIcon(R.drawable.ic_notif_sms)
       .setContentTitle(title)
@@ -176,7 +184,7 @@ class SmsNotificationManager @Inject constructor(
       .setAutoCancel(true)
       .setContentIntent(openPending)
       .setDeleteIntent(dismissPending)
-      .addAction(0, context.getString(R.string.sms_mark_read), markReadPending)
+      .addAction(markReadAction)
 
     if (!SmsSenderClassifier.isReadOnlySender(address)) {
       val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY)
@@ -189,17 +197,25 @@ class SmsNotificationManager @Inject constructor(
         putExtra(SmsNotificationActionReceiver.EXTRA_SUB_ID, subId)
         putExtra(SmsNotificationActionReceiver.EXTRA_NOTIF_ID, notifId)
       }
+      val replyMutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        PendingIntent.FLAG_MUTABLE
+      } else {
+        0
+      }
       val replyPending = PendingIntent.getBroadcast(
         context,
         notifId + 600_000,
         replyIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        PendingIntent.FLAG_UPDATE_CURRENT or replyMutableFlag,
       )
       val replyAction = NotificationCompat.Action.Builder(
         0,
         context.getString(R.string.sms_reply),
         replyPending,
-      ).addRemoteInput(remoteInput).build()
+      )
+        .addRemoteInput(remoteInput)
+        .setAuthenticationRequired(true)
+        .build()
       builder.addAction(replyAction)
     }
 
@@ -240,9 +256,7 @@ class SmsNotificationManager @Inject constructor(
       }
     }
     if (!shouldPost) return
-    val openMessagesIntent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-      action = Intent.ACTION_SENDTO
+    val openMessagesIntent = NotificationTrampolineActivity.createIntent(context).apply {
       putExtra(EXTRA_OPEN_MESSAGES_TAB, true)
     }
     val summaryPending = PendingIntent.getActivity(
@@ -283,9 +297,7 @@ class SmsNotificationManager @Inject constructor(
   fun showUnsupportedMmsNotice() {
     ensureChannel()
     val nm = manager ?: return
-    val openMessagesIntent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-      action = Intent.ACTION_SENDTO
+    val openMessagesIntent = NotificationTrampolineActivity.createIntent(context).apply {
       putExtra(EXTRA_OPEN_MESSAGES_TAB, true)
     }
     val openPending = PendingIntent.getActivity(
@@ -316,8 +328,8 @@ class SmsNotificationManager @Inject constructor(
     }
     val senderLabel = contact?.displayName ?: address
     val notifId = 500_000 + ((address.hashCode() xor body.hashCode()) and 0x7FFF)
-    val openIntent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    val openIntent = NotificationTrampolineActivity.createIntent(context).apply {
+      putExtra(EXTRA_OPEN_MESSAGES_TAB, true)
     }
     val openPending = PendingIntent.getActivity(
       context,

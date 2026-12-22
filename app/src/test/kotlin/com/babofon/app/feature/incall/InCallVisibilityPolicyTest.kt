@@ -51,4 +51,48 @@ class InCallVisibilityPolicyTest {
     assertEquals(5L, InCallVisibilityPolicy.nextDismissUiSeq(5L, dismissIfEmpty = true, visibleCallsEmpty = false))
     assertEquals(5L, InCallVisibilityPolicy.nextDismissUiSeq(5L, dismissIfEmpty = false, visibleCallsEmpty = true))
   }
+
+  @Test
+  fun shouldAutoSilenceUnknownCaller_onlySilencesNonContactNonEmergencyRingingWhenEnabled() {
+    assertTrue(
+      InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+        silentUnknownEnabled = true,
+        isRinging = true,
+        isEmergencyCallback = false,
+        isSavedContact = false,
+      ),
+    )
+    assertFalse(
+      InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+        silentUnknownEnabled = false,
+        isRinging = true,
+        isEmergencyCallback = false,
+        isSavedContact = false,
+      ),
+    )
+    assertFalse(
+      InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+        silentUnknownEnabled = true,
+        isRinging = true,
+        isEmergencyCallback = false,
+        isSavedContact = true,
+      ),
+    )
+    assertFalse(
+      InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+        silentUnknownEnabled = true,
+        isRinging = true,
+        isEmergencyCallback = true,
+        isSavedContact = false,
+      ),
+    )
+    assertFalse(
+      InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+        silentUnknownEnabled = true,
+        isRinging = false,
+        isEmergencyCallback = false,
+        isSavedContact = false,
+      ),
+    )
+  }
 }

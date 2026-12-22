@@ -75,6 +75,7 @@ fun BabofonNavHost(
   val smsComposeWarningEnabled by mainAppViewModel.smsComposeWarningEnabled.collectAsStateWithLifecycle()
   val whatsNew by mainAppViewModel.whatsNew.collectAsStateWithLifecycle()
   var showNewMessageWarning by rememberSaveable { mutableStateOf(false) }
+  var pendingNewMessageBody by rememberSaveable { mutableStateOf("") }
   val fallbackWhatsNew = stringResource(R.string.app_whats_new_fallback)
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
@@ -110,9 +111,10 @@ fun BabofonNavHost(
     if (isOnboardingDone && sms != null) {
       if (sms.threadId <= 0L && sms.address.isBlank()) {
         if (smsComposeWarningEnabled) {
+          pendingNewMessageBody = sms.body
           showNewMessageWarning = true
         } else {
-          navController.navigate(AppRoute.NewMessage.route) {
+          navController.navigate(AppRoute.NewMessage.createRoute(sms.body)) {
             launchSingleTop = true
           }
         }
@@ -179,9 +181,10 @@ fun BabofonNavHost(
           },
           onNewMessageClick = {
             if (smsComposeWarningEnabled) {
+              pendingNewMessageBody = ""
               showNewMessageWarning = true
             } else {
-              navController.navigate(AppRoute.NewMessage.route)
+              navController.navigate(AppRoute.NewMessage.createRoute())
             }
           },
         )
@@ -229,12 +232,27 @@ fun BabofonNavHost(
         )
       }
 
-      composable(AppRoute.NewMessage.route) {
+      composable(
+        route = AppRoute.NewMessage.route,
+        arguments = listOf(
+          navArgument("body") {
+            type = NavType.StringType
+            defaultValue = ""
+            nullable = true
+          },
+        ),
+      ) { backStackEntry ->
+        val prefillBody = backStackEntry.arguments?.getString("body").orEmpty()
         NewMessageScreen(
           onBackClick = safePopBackStack,
           onSelectAddress = { address ->
             navController.navigate(
-              AppRoute.SmsThread.createRoute(threadId = -1L, address = address, confirmed = true),
+              AppRoute.SmsThread.createRoute(
+                threadId = -1L,
+                address = address,
+                body = prefillBody,
+                confirmed = true,
+              ),
             ) {
               popUpTo(AppRoute.NewMessage.route) { inclusive = true }
             }
@@ -314,10 +332,15 @@ fun BabofonNavHost(
   if (showNewMessageWarning) {
     SmsComposeWarningDialog(
       onConfirm = {
+        val bodyToForward = pendingNewMessageBody
+        pendingNewMessageBody = ""
         showNewMessageWarning = false
-        navController.navigate(AppRoute.NewMessage.route)
+        navController.navigate(AppRoute.NewMessage.createRoute(bodyToForward))
       },
-      onDismiss = { showNewMessageWarning = false },
+      onDismiss = {
+        pendingNewMessageBody = ""
+        showNewMessageWarning = false
+      },
     )
   }
 

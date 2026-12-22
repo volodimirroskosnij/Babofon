@@ -110,11 +110,24 @@ fun SmsThreadScreen(
   var warningConfirmedThisVisit by rememberSaveable { mutableStateOf(viewModel.initialWarningConfirmed) }
   var showComposeWarning by rememberSaveable { mutableStateOf(false) }
   var focusComposerAfterWarning by remember { mutableStateOf(false) }
+  var lastSyncedRouteKey by rememberSaveable {
+    mutableStateOf("$routeThreadId|$routeAddress|$routeBody")
+  }
   val needsComposeWarning = smsComposeWarningEnabled && !warningConfirmedThisVisit
 
   LaunchedEffect(routeThreadId, routeAddress, routeBody, routeConfirmed) {
+    val currentKey = "$routeThreadId|$routeAddress|$routeBody"
+    if (currentKey != lastSyncedRouteKey) {
+      lastSyncedRouteKey = currentKey
+      showDeleteThreadDialog = false
+      pendingDeleteMessageId = null
+      selectedMessage = null
+      showComposeWarning = false
+      warningConfirmedThisVisit = routeConfirmed
+    } else if (routeConfirmed) {
+      warningConfirmedThisVisit = true
+    }
     viewModel.syncRouteArgs(routeThreadId, routeAddress, routeBody)
-    if (routeConfirmed) warningConfirmedThisVisit = true
   }
 
   LaunchedEffect(focusComposerAfterWarning) {
@@ -142,16 +155,13 @@ fun SmsThreadScreen(
     }
   }
 
-  LaunchedEffect(lazyMessages.itemCount) {
-    if (lazyMessages.itemCount > 0) {
-      viewModel.onMarkReadIfNeeded()
-    }
-  }
-
   val latestMessage = if (lazyMessages.itemCount > 0) lazyMessages.peek(0) else null
   LaunchedEffect(latestMessage?.id) {
-    if (latestMessage != null && (!latestMessage.isIncoming || listState.firstVisibleItemIndex <= 1)) {
-      listState.animateScrollToItem(0)
+    if (latestMessage != null) {
+      viewModel.onMarkReadIfNeeded()
+      if (!latestMessage.isIncoming || listState.firstVisibleItemIndex <= 1) {
+        listState.animateScrollToItem(0)
+      }
     }
   }
 
@@ -471,7 +481,11 @@ fun SmsThreadScreen(
       confirmButton = {
         TextButton(
           onClick = {
-            viewModel.deleteMessage(msgId)
+            viewModel.deleteMessage(msgId) { ok ->
+              if (!ok) {
+                onShowMessage(context.getString(R.string.sms_default_role_required))
+              }
+            }
             pendingDeleteMessageId = null
           },
         ) {
@@ -495,7 +509,13 @@ fun SmsThreadScreen(
         TextButton(
           onClick = {
             showDeleteThreadDialog = false
-            viewModel.deleteThread(onDeleted = onBackClick)
+            viewModel.deleteThread { deleted ->
+              if (deleted) {
+                onBackClick()
+              } else {
+                onShowMessage(context.getString(R.string.sms_default_role_required))
+              }
+            }
           },
         ) {
           Text(stringResource(R.string.contact_delete_confirm), color = MaterialTheme.colorScheme.error)

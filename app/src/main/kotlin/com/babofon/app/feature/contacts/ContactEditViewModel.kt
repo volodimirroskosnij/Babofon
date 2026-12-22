@@ -221,11 +221,21 @@ class ContactEditViewModel @Inject constructor(
 
   fun onPhotoPicked(uriString: String?) {
     if (uriString == null) return
+    val previous = _uiState.value.photoUri
+    if (previous != uriString) {
+      contactsRepository.cleanupTempCroppedPhoto(previous)
+    }
     _uiState.update { it.copy(photoUri = uriString, photoAction = PhotoAction.REPLACE, saveError = false) }
   }
 
   fun onPhotoRemoved() {
+    contactsRepository.cleanupTempCroppedPhoto(_uiState.value.photoUri)
     _uiState.update { it.copy(photoUri = null, photoAction = PhotoAction.REMOVE, saveError = false) }
+  }
+
+  override fun onCleared() {
+    contactsRepository.cleanupTempCroppedPhoto(_uiState.value.photoUri)
+    super.onCleared()
   }
 
   fun clearSaveError() {

@@ -25,6 +25,7 @@ enum class CallDirection {
   OUTGOING,
   MISSED,
   BLOCKED,
+  IGNORED,
 }
 
 @Immutable

@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,6 +95,7 @@ class SmsThreadViewModel @Inject constructor(
   private val _selectedSimSlot = MutableStateFlow(1)
   private val _activeSims = MutableStateFlow<List<SimSlotInfo>>(emptyList())
   private val retryingIds = HashSet<Long>()
+  private var initJob: Job? = null
   private var lastPersistedDraft: String = ""
   private var isSendingMessage = false
   private var isDeleted = false
@@ -203,6 +205,11 @@ class SmsThreadViewModel @Inject constructor(
       }
       return
     }
+    if (!isDeleted && curTid > 0L && draftText != lastPersistedDraft) {
+      val prevTid = curTid
+      val prevDraft = draftText
+      viewModelScope.launch { smsRepository.setDraftText(prevTid, prevDraft) }
+    }
     isDeleted = false
     isSendingMessage = false
     lastPersistedDraft = ""
@@ -210,7 +217,8 @@ class SmsThreadViewModel @Inject constructor(
     _address.value = address
     draftText = body
     _draftText.value = body
-    viewModelScope.launch {
+    initJob?.cancel()
+    initJob = viewModelScope.launch {
       loadThreadMetadataAndMarkRead(targetThreadId = threadId, initialAddressArg = address, initialBodyArg = body)
     }
   }
@@ -241,7 +249,7 @@ class SmsThreadViewModel @Inject constructor(
         .debounce(350L)
         .collect { text ->
           val tid = _threadId.value
-          if (tid > 0L) {
+          if (!isDeleted && tid > 0L) {
             smsRepository.setDraftText(tid, text)
             lastPersistedDraft = text
           }
@@ -250,7 +258,8 @@ class SmsThreadViewModel @Inject constructor(
   }
 
   private fun initializeThread() {
-    viewModelScope.launch {
+    initJob?.cancel()
+    initJob = viewModelScope.launch {
       loadThreadMetadataAndMarkRead(initialThreadId, initialAddress, initialBody)
     }
   }
@@ -408,9 +417,9 @@ class SmsThreadViewModel @Inject constructor(
     }
   }
 
-  fun deleteMessage(messageId: Long) {
+  fun deleteMessage(messageId: Long, onResult: (Boolean) -> Unit = {}) {
     viewModelScope.launch {
-      smsRepository.deleteMessage(messageId)
+      onResult(smsRepository.deleteMessage(messageId))
     }
   }
 
@@ -430,18 +439,22 @@ class SmsThreadViewModel @Inject constructor(
     }
   }
 
-  fun deleteThread(onDeleted: () -> Unit) {
+  fun deleteThread(onResult: (Boolean) -> Unit) {
     val tid = _threadId.value
-    isDeleted = true
-    lastPersistedDraft = draftText
     if (tid <= 0L) {
-      onDeleted()
+      isDeleted = true
+      lastPersistedDraft = draftText
+      onResult(true)
       return
     }
     viewModelScope.launch {
-      smsRepository.deleteThread(tid)
-      notificationManager.cancelForThread(tid, _address.value)
-      onDeleted()
+      val ok = smsRepository.deleteThread(tid)
+      if (ok) {
+        isDeleted = true
+        lastPersistedDraft = draftText
+        notificationManager.cancelForThread(tid, _address.value)
+      }
+      onResult(ok)
     }
   }
 

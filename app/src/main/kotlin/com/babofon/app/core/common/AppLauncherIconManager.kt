@@ -26,6 +26,14 @@ class AppLauncherIconManager @Inject constructor(
     SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
   )
 
+  fun isNewYearIconEnabled(): Boolean = runCatching {
+    val pm = context.packageManager
+    val defaultComponent = ComponentName(context, ALIAS_DEFAULT)
+    val newYearComponent = ComponentName(context, ALIAS_NEW_YEAR)
+    pm.getComponentEnabledSetting(newYearComponent) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
+      pm.getComponentEnabledSetting(defaultComponent) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+  }.getOrDefault(false)
+
   fun syncLauncherIconAsync(useNewYear: Boolean) {
     scope.launch {
       runCatching { syncLauncherIcon(useNewYear) }

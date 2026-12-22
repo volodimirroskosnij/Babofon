@@ -23,6 +23,7 @@ data class BackupSettingsPayload(
   val snowfallEnabled: Boolean = true,
   val garlandEnabled: Boolean = true,
   val smsComposeWarningEnabled: Boolean = true,
+  val silentUnknownCallersEnabled: Boolean = false,
 )
 
 data class BackupSmsEntry(
@@ -51,6 +52,7 @@ data class BackupExportSummary(
   val smsCount: Int,
   val callsCount: Int,
   val blockedCount: Int,
+  val isEncrypted: Boolean = false,
 )
 
 @Immutable

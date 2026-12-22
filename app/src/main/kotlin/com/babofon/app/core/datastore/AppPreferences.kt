@@ -34,6 +34,7 @@ data class UserSettings(
   val snowfallEnabled: Boolean = true,
   val garlandEnabled: Boolean = true,
   val smsComposeWarningEnabled: Boolean = true,
+  val silentUnknownCallersEnabled: Boolean = false,
 )
 
 data class VersionTrackingState(
@@ -59,6 +60,7 @@ class AppPreferences @Inject constructor(
     val SNOWFALL_ENABLED = booleanPreferencesKey("snowfall_enabled")
     val GARLAND_ENABLED = booleanPreferencesKey("garland_enabled")
     val SMS_COMPOSE_WARNING_ENABLED = booleanPreferencesKey("sms_compose_warning_enabled")
+    val SILENT_UNKNOWN_CALLERS_ENABLED = booleanPreferencesKey("silent_unknown_callers_enabled")
     val LAST_SEEN_APP_VERSION = stringPreferencesKey("last_seen_app_version")
     val PENDING_UPDATE_VERSION = stringPreferencesKey("pending_update_version")
     val PENDING_UPDATE_NOTES = stringPreferencesKey("pending_update_notes")
@@ -88,6 +90,7 @@ class AppPreferences @Inject constructor(
         snowfallEnabled = prefs[Keys.SNOWFALL_ENABLED] ?: true,
         garlandEnabled = prefs[Keys.GARLAND_ENABLED] ?: true,
         smsComposeWarningEnabled = prefs[Keys.SMS_COMPOSE_WARNING_ENABLED] ?: true,
+        silentUnknownCallersEnabled = prefs[Keys.SILENT_UNKNOWN_CALLERS_ENABLED] ?: false,
       )
     }
 
@@ -134,6 +137,10 @@ class AppPreferences @Inject constructor(
 
   suspend fun setSmsComposeWarningEnabled(enabled: Boolean) {
     context.appDataStore.edit { it[Keys.SMS_COMPOSE_WARNING_ENABLED] = enabled }
+  }
+
+  suspend fun setSilentUnknownCallersEnabled(enabled: Boolean) {
+    context.appDataStore.edit { it[Keys.SILENT_UNKNOWN_CALLERS_ENABLED] = enabled }
   }
 
   suspend fun readVersionTracking(): VersionTrackingState {

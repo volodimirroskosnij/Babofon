@@ -17,8 +17,8 @@ android {
     applicationId = "com.babofon.app"
     minSdk = 26
     targetSdk = 33
-    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 300
-    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.3.0"
+    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 400
+    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.4.0"
   }
 
   val keystorePropsFile = rootProject.file("keystore.properties")
@@ -61,10 +61,8 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = if (hasReleaseSigning) {
-        signingConfigs.getByName("release")
-      } else {
-        signingConfigs.getByName("debug")
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
       }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }

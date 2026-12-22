@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.babofon.app.core.permissions.PermissionOverviewState
 import com.babofon.app.core.permissions.PermissionsManager
+import com.babofon.app.data.blocklist.BlocklistRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,7 @@ import javax.inject.Inject
 @HiltViewModel
 class OnboardingViewModel @Inject constructor(
   private val permissionsManager: PermissionsManager,
+  private val blocklistRepository: BlocklistRepository,
 ) : ViewModel() {
 
   private val _state = MutableStateFlow(PermissionOverviewState())
@@ -31,7 +33,11 @@ class OnboardingViewModel @Inject constructor(
 
   fun refresh() {
     viewModelScope.launch {
-      _state.value = permissionsManager.snapshotAsync()
+      val snap = permissionsManager.snapshotAsync()
+      _state.value = snap
+      if (snap.isDefaultDialer || snap.isDefaultSms) {
+        blocklistRepository.ensureKeysObserverStarted()
+      }
     }
   }
 

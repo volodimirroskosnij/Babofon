@@ -53,7 +53,6 @@ class SmsSender @Inject constructor(
       return SmsLengthInfo(
         segments = 0,
         usedInCurrentSegment = 0,
-        isUnicode = false,
         segmentCapacity = 160,
       )
     }
@@ -71,7 +70,6 @@ class SmsSender @Inject constructor(
     return SmsLengthInfo(
       segments = segments,
       usedInCurrentSegment = usedInCurrent,
-      isUnicode = isUnicode,
       segmentCapacity = perSeg,
     )
   }
@@ -191,7 +189,8 @@ class SmsSender @Inject constructor(
     }
 
   suspend fun retrySms(messageId: Long, address: String, body: String, subscriptionId: Int?): SmsSendResult {
-    if (messageId > 0L && isDefaultSmsApp() && address.isNotBlank() && body.isNotBlank()) {
+    val result = sendSms(address, body, subscriptionId)
+    if (result is SmsSendResult.Sent && messageId > 0L) {
       withContext(Dispatchers.IO) {
         progressMutex.withLock {
           smsSendProgressDao.deleteByMessageId(messageId)
@@ -202,7 +201,7 @@ class SmsSender @Inject constructor(
         }
       }
     }
-    return sendSms(address, body, subscriptionId)
+    return result
   }
 
   suspend fun onSentResult(messageId: Long, totalParts: Int, partIndex: Int, resultCode: Int) =

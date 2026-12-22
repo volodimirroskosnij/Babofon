@@ -27,3 +27,12 @@ data class CallLogItemUi(
   val simSlot: Int?,
   val isDialable: Boolean,
 )
+
+@Immutable
+data class UnreadMissedCall(
+  val id: Long,
+  val rawNumber: String,
+  val presentation: Int,
+  val displayName: String,
+  val timestampMillis: Long,
+)

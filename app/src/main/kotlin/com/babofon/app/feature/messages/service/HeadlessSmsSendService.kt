@@ -14,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 /**
@@ -26,14 +25,17 @@ class HeadlessSmsSendService : Service() {
   @Inject lateinit var smsSender: SmsSender
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
-  private val activeTasks = AtomicInteger(0)
-  @Volatile private var latestStartId: Int = 0
+  private val stateLock = Any()
+  private var activeTasks: Int = 0
+  private var latestStartId: Int = 0
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    latestStartId = startId
-    activeTasks.incrementAndGet()
+    synchronized(stateLock) {
+      latestStartId = startId
+      activeTasks += 1
+    }
     if (intent?.action == TelephonyManager.ACTION_RESPOND_VIA_MESSAGE) {
       val parsed = SmsIntentParser.parse(intent)
       val recipients = parsed?.recipients.orEmpty()
@@ -51,18 +53,23 @@ class HeadlessSmsSendService : Service() {
               smsSender.sendSms(recipient, body, subId)
             }
           } finally {
-            if (activeTasks.decrementAndGet() == 0) {
-              stopSelf(latestStartId)
-            }
+            completeTask()
           }
         }
         return START_NOT_STICKY
       }
     }
-    if (activeTasks.decrementAndGet() == 0) {
-      stopSelf(latestStartId)
-    }
+    completeTask()
     return START_NOT_STICKY
+  }
+
+  private fun completeTask() {
+    synchronized(stateLock) {
+      activeTasks = (activeTasks - 1).coerceAtLeast(0)
+      if (activeTasks == 0 && latestStartId > 0) {
+        stopSelf(latestStartId)
+      }
+    }
   }
 
   override fun onDestroy() {

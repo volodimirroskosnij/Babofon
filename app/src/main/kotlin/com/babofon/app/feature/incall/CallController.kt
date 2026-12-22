@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
@@ -15,18 +16,24 @@ import android.telecom.PhoneAccountSuggestion
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import com.babofon.app.R
+import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.phone.PhoneNumberNormalizer
 import com.babofon.app.core.telecom.SimManager
+import com.babofon.app.data.calllog.CallLogRepository
 import com.babofon.app.data.contacts.ContactsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,6 +47,10 @@ class CallController @Inject constructor(
   private val normalizer: PhoneNumberNormalizer,
   private val simManager: SimManager,
   private val notificationManager: CallNotificationManager,
+  private val callFlashSuppressor: CallFlashSuppressor,
+  private val ignoredCallTracker: IgnoredCallTracker,
+  private val callLogRepository: CallLogRepository,
+  private val appPreferences: AppPreferences,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,12 +60,29 @@ class CallController @Inject constructor(
   private val activeCalls = LinkedHashMap<Int, Call>()
   private val callbacks = HashMap<Int, Call.Callback>()
   private val contactOverrides = ConcurrentHashMap<Int, Pair<String, String?>>()
+  private val lastResolvedHandleByCallId = HashMap<Int, String>()
   private val ignoredCallIds = HashSet<Int>()
+  private val pendingSilentCheckCallIds = HashSet<Int>()
+  private val callAddedAtMillis = HashMap<Int, Long>()
+
+  @Volatile
+  private var silentUnknownCallersEnabled: Boolean = false
+  @Volatile
+  private var silentPrefLoaded: Boolean = false
 
   private var inCallService: InCallService? = null
 
   private val _uiState = MutableStateFlow(InCallUiState())
   val uiState: StateFlow<InCallUiState> = _uiState.asStateFlow()
+
+  init {
+    scope.launch(Dispatchers.IO) {
+      appPreferences.settingsFlow.collect { settings ->
+        silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled
+        silentPrefLoaded = true
+      }
+    }
+  }
 
   private inline fun runOnMain(crossinline block: () -> Unit) {
     if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -67,12 +95,14 @@ class CallController @Inject constructor(
   fun attachService(service: InCallService) {
     runOnMain {
       inCallService = service
+      runCatching { service.callAudioState }.getOrNull()?.let { onCallAudioStateChanged(it) }
     }
   }
 
   fun detachService(service: InCallService) {
     runOnMain {
       if (inCallService === service) {
+        val hadIgnored = ignoredCallIds.isNotEmpty()
         callbacks.forEach { (id, cb) ->
           activeCalls[id]?.let { call -> runCatching { call.unregisterCallback(cb) } }
         }
@@ -80,9 +110,17 @@ class CallController @Inject constructor(
         callbacks.clear()
         activeCalls.clear()
         contactOverrides.clear()
+        lastResolvedHandleByCallId.clear()
         ignoredCallIds.clear()
+        pendingSilentCheckCallIds.clear()
+        callAddedAtMillis.clear()
+        callFlashSuppressor.stopSuppressing()
+        if (hadIgnored && ignoredCallTracker.markAllActiveEnded()) {
+          scheduleIgnoredCallLogCleanup()
+        }
         _uiState.value = InCallUiState()
         notificationManager.cancelIncomingNotification()
+        notificationManager.cancelOngoingNotification()
         runCatching { service.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE) }
         inCallService = null
       }
@@ -91,18 +129,30 @@ class CallController @Inject constructor(
 
   fun onCallAdded(call: Call) {
     runOnMain {
-      if (call.parent != null) return@runOnMain
       val callId = callIds[call] ?: callIdSeq.getAndIncrement().also { callIds[call] = it }
       activeCalls[callId] = call
+      callAddedAtMillis.putIfAbsent(callId, System.currentTimeMillis())
 
       val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
+          val wasPendingSilentCheck = (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING) &&
+            pendingSilentCheckCallIds.remove(callId)
           val wasIgnored = ignoredCallIds.contains(callId)
           if (wasIgnored && (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING)) {
             ignoredCallIds.remove(callId)
+            ignoredCallTracker.markAnswered(callId)
+            syncFlashSuppression()
+          } else if (wasIgnored && (state == Call.STATE_DISCONNECTING || state == Call.STATE_DISCONNECTED)) {
+            syncFlashSuppression()
+            if (state == Call.STATE_DISCONNECTED && ignoredCallTracker.markEnded(callId)) {
+              scheduleIgnoredCallLogCleanup()
+            }
+          }
+          if (wasPendingSilentCheck) {
+            resolveCallerInfo(callId, call)
           }
           publishState()
-          if (wasIgnored && (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING)) {
+          if ((wasIgnored || wasPendingSilentCheck) && (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING)) {
             launchInCallActivity(showDialpad = false)
           }
         }
@@ -126,9 +176,117 @@ class CallController @Inject constructor(
       }
       callbacks[callId] = callback
       call.registerCallback(callback)
+
+      val state = callStateOf(call)
+      val isRinging = isRingingState(state)
+      val isEmergencyCallback = call.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true
+      val needsSilentCheck = call.parent == null &&
+        isRinging &&
+        !isEmergencyCallback &&
+        (!silentPrefLoaded || silentUnknownCallersEnabled)
+      if (needsSilentCheck) {
+        val rawNumber = call.details?.handle?.schemeSpecificPart?.trim().orEmpty()
+        val isAnonymous = call.details?.handlePresentation != TelecomManager.PRESENTATION_ALLOWED || rawNumber.isBlank()
+        val callStartedAt = callAddedAtMillis[callId]
+          ?: call.details?.creationTimeMillis?.takeIf { it > 0L }
+          ?: System.currentTimeMillis()
+        if (silentPrefLoaded && silentUnknownCallersEnabled && isAnonymous) {
+          ignoreCallSilently(callId, call, dismissUi = false)
+          return@runOnMain
+        }
+        pendingSilentCheckCallIds.add(callId)
+        publishState()
+        scope.launch(Dispatchers.IO) {
+          val silentEnabledNow = if (silentPrefLoaded) {
+            silentUnknownCallersEnabled
+          } else {
+            withTimeoutOrNull(800L) {
+              appPreferences.settingsFlow.first().silentUnknownCallersEnabled
+            }?.also {
+              silentUnknownCallersEnabled = it
+              silentPrefLoaded = true
+            } ?: silentUnknownCallersEnabled
+          }
+          val (isKnown, match) = if (!silentEnabledNow) {
+            true to null
+          } else if (isAnonymous) {
+            false to null
+          } else {
+            withTimeoutOrNull(1_500L) {
+              contactsRepository.checkIncomingCallerKnown(rawNumber)
+            } ?: (true to null)
+          }
+          val highResPhoto = match?.let {
+            contactsRepository.getContactHighResPhotoUri(it.contactId) ?: it.photoUri
+          }
+          withContext(Dispatchers.Main.immediate) {
+            val stillPending = pendingSilentCheckCallIds.remove(callId)
+            val currentCall = activeCalls[callId]
+            if (currentCall == null) {
+              // Call disconnected/removed while contact lookup was in flight: still suppress missed alert if unknown.
+              if (silentEnabledNow && !isKnown) {
+                val now = System.currentTimeMillis()
+                ignoredCallTracker.markIgnored(
+                  callId = callId,
+                  rawNumber = rawNumber,
+                  isAnonymous = isAnonymous,
+                  callStartedAtMillis = callStartedAt,
+                  nowMillis = now,
+                )
+                ignoredCallTracker.markEnded(callId, nowMillis = now)
+                scheduleIgnoredCallLogCleanup()
+              }
+              return@withContext
+            }
+            if (!stillPending) return@withContext
+            val currentState = callStateOf(currentCall)
+            val currentRinging = isRingingState(currentState)
+            val currentTerminal = currentState == Call.STATE_DISCONNECTED || currentState == Call.STATE_DISCONNECTING
+            if (
+              InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+                silentUnknownEnabled = silentEnabledNow,
+                isRinging = currentRinging,
+                isEmergencyCallback = currentCall.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true,
+                isSavedContact = isKnown,
+              )
+            ) {
+              ignoreCallSilently(callId, currentCall, dismissUi = false)
+            } else if (silentEnabledNow && !isKnown && currentTerminal) {
+              val now = System.currentTimeMillis()
+              ignoredCallIds.add(callId)
+              ignoredCallTracker.markIgnored(
+                callId = callId,
+                rawNumber = rawNumber,
+                isAnonymous = isAnonymous,
+                callStartedAtMillis = callStartedAt,
+                nowMillis = now,
+              )
+              if (currentState == Call.STATE_DISCONNECTED) {
+                ignoredCallTracker.markEnded(callId, nowMillis = now)
+                scheduleIgnoredCallLogCleanup()
+              }
+              publishState()
+            } else {
+              if (match != null) {
+                lastResolvedHandleByCallId[callId] = rawNumber
+                contactOverrides[callId] = match.displayName to highResPhoto
+              } else {
+                resolveCallerInfo(callId, currentCall)
+              }
+              publishState()
+              if (currentCall.parent == null && !currentTerminal && _uiState.value.calls.isNotEmpty()) {
+                launchInCallActivity(showDialpad = false)
+              }
+            }
+          }
+        }
+        return@runOnMain
+      }
+
       resolveCallerInfo(callId, call)
       publishState()
-      if (_uiState.value.calls.isNotEmpty()) {
+      val isTerminal = state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING
+      if (call.parent == null && !isTerminal && _uiState.value.calls.isNotEmpty()) {
         launchInCallActivity(showDialpad = false)
       }
     }
@@ -180,21 +338,19 @@ class CallController @Inject constructor(
     }
   }
 
-  fun answerRingingCall(callId: Int = -1, launchUi: Boolean = false) {
+  fun answerRingingCall(callId: Int = -1) {
     runOnMain {
       val ringing = findRingingCall(callId) ?: return@runOnMain
       val resolvedId = callIds[ringing]
-      if (resolvedId != null) {
-        ignoredCallIds.remove(resolvedId)
+      if (resolvedId != null && ignoredCallIds.remove(resolvedId)) {
+        ignoredCallTracker.markAnswered(resolvedId)
+        syncFlashSuppression()
       }
       ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
-      if (launchUi) {
-        launchInCallActivity(showDialpad = false)
-      }
     }
   }
 
-  /** Silences and hides the incoming call locally without rejecting it on the network. */
+  /** Silences ringer/flashlight and hides the incoming call locally without rejecting it on the network. */
   @SuppressLint("MissingPermission")
   fun ignoreRingingCall(callId: Int = -1) {
     runOnMain {
@@ -207,13 +363,35 @@ class CallController @Inject constructor(
         ?: return@runOnMain
 
       val targetId = callIds[ringing] ?: return@runOnMain
-      ignoredCallIds.add(targetId)
-      runCatching {
-        context.getSystemService(TelecomManager::class.java)?.silenceRinger()
-      }
-      notificationManager.cancelIncomingNotification()
-      publishState(dismissIfEmpty = true)
+      ignoreCallSilently(targetId, ringing, dismissUi = true)
     }
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun ignoreCallSilently(targetId: Int, ringing: Call, dismissUi: Boolean) {
+    val now = System.currentTimeMillis()
+    val details = ringing.details
+    val rawNumber = details?.handle?.schemeSpecificPart.orEmpty()
+    val isAnonymous = details?.handlePresentation != TelecomManager.PRESENTATION_ALLOWED || rawNumber.isBlank()
+    val startedAt = callAddedAtMillis[targetId]
+      ?: details?.creationTimeMillis?.takeIf { it > 0L }
+      ?: now
+
+    pendingSilentCheckCallIds.remove(targetId)
+    ignoredCallIds.add(targetId)
+    ignoredCallTracker.markIgnored(
+      callId = targetId,
+      rawNumber = rawNumber,
+      isAnonymous = isAnonymous,
+      callStartedAtMillis = startedAt,
+      nowMillis = now,
+    )
+    runCatching {
+      context.getSystemService(TelecomManager::class.java)?.silenceRinger()
+    }
+    callFlashSuppressor.startSuppressing()
+    notificationManager.cancelIncomingNotification()
+    publishState(dismissIfEmpty = dismissUi)
   }
 
   fun declineRingingCall(callId: Int = -1) {
@@ -354,13 +532,15 @@ class CallController @Inject constructor(
 
   fun mergeCalls() {
     runOnMain {
-      val primary = pickPrimaryTelecomCall() ?: return@runOnMain
-      if (primary.details.can(Call.Details.CAPABILITY_MERGE_CONFERENCE)) {
-        primary.mergeConference()
+      val visible = visibleTelecomCalls().map { it.second }
+      val mergeCapable = visible.firstOrNull { it.details.can(Call.Details.CAPABILITY_MERGE_CONFERENCE) }
+      if (mergeCapable != null) {
+        mergeCapable.mergeConference()
         return@runOnMain
       }
+      val primary = pickPrimaryTelecomCall() ?: return@runOnMain
       val other = primary.conferenceableCalls.firstOrNull()
-        ?: visibleTelecomCalls().map { it.second }.firstOrNull { it !== primary && callStateOf(it) != Call.STATE_DISCONNECTED }
+        ?: visible.firstOrNull { it !== primary && callStateOf(it) != Call.STATE_DISCONNECTED }
         ?: return@runOnMain
       primary.conference(other)
     }
@@ -405,20 +585,88 @@ class CallController @Inject constructor(
     callbacks.remove(callId)?.let { runCatching { call.unregisterCallback(it) } }
     activeCalls.remove(callId)
     contactOverrides.remove(callId)
-    ignoredCallIds.remove(callId)
+    lastResolvedHandleByCallId.remove(callId)
+    pendingSilentCheckCallIds.remove(callId)
+    callAddedAtMillis.remove(callId)
+    val wasIgnored = ignoredCallIds.remove(callId)
+    if (wasIgnored) {
+      if (ignoredCallTracker.markEnded(callId)) {
+        scheduleIgnoredCallLogCleanup()
+      }
+    }
+    syncFlashSuppression()
     publishState()
   }
 
+  private fun syncFlashSuppression() {
+    val hasIgnoredRinging = ignoredCallIds.any { id ->
+      activeCalls[id]?.let { isRingingState(callStateOf(it)) } == true
+    }
+    if (!hasIgnoredRinging) {
+      callFlashSuppressor.stopSuppressing()
+    }
+  }
+
+  private fun scheduleIgnoredCallLogCleanup() {
+    scope.launch(Dispatchers.IO) {
+      val checkDelays = listOf(300L, 900L, 1800L)
+      for (waitMs in checkDelays) {
+        delay(waitMs)
+        val now = System.currentTimeMillis()
+        val alreadyRecorded = callLogRepository.getRecordedIgnoredCallIds()
+        val unread = callLogRepository.loadUnreadMissedCalls()
+        val recentMissed = if (unread.isEmpty()) {
+          callLogRepository.findRecentMissedCallEntries(sinceMillis = now - 180_000L)
+        } else {
+          unread
+        }
+        if (recentMissed.isEmpty()) continue
+        val ignoredIds = recentMissed
+          .filter { entry ->
+            ignoredCallTracker.isCallLogRowIgnored(
+              rawNumber = entry.rawNumber,
+              presentation = entry.presentation,
+              callDateMillis = entry.timestampMillis,
+              nowMillis = now,
+            )
+          }
+          .map { it.id }
+        val newlyMatchedIds = ignoredIds.filterNot { it in alreadyRecorded }
+        if (newlyMatchedIds.isNotEmpty()) {
+          callLogRepository.recordIgnoredCallEntries(newlyMatchedIds)
+          callLogRepository.markCallEntriesAsRead(newlyMatchedIds)
+          notificationManager.cancelSystemMissedCallsNotification()
+          val unreadIdSet = unread.map { it.id }.toSet()
+          if (unreadIdSet.isEmpty() || ignoredIds.containsAll(unreadIdSet)) {
+            notificationManager.cancelMissedCallNotification()
+          }
+          break
+        }
+      }
+    }
+  }
+
   private fun resolveCallerInfo(callId: Int, call: Call) {
-    if (call.details.handlePresentation != TelecomManager.PRESENTATION_ALLOWED) return
-    val rawNumber = call.details.handle?.schemeSpecificPart.orEmpty()
-    if (rawNumber.isBlank()) return
+    if (call.details.handlePresentation != TelecomManager.PRESENTATION_ALLOWED) {
+      lastResolvedHandleByCallId.remove(callId)
+      contactOverrides.remove(callId)
+      return
+    }
+    val rawNumber = call.details.handle?.schemeSpecificPart?.trim().orEmpty()
+    if (rawNumber.isBlank()) {
+      lastResolvedHandleByCallId.remove(callId)
+      contactOverrides.remove(callId)
+      return
+    }
+    if (lastResolvedHandleByCallId[callId] == rawNumber) return
+    lastResolvedHandleByCallId[callId] = rawNumber
+    contactOverrides.remove(callId)
     scope.launch(Dispatchers.IO) {
       val match = contactsRepository.findContactByPhone(rawNumber)
       if (match != null) {
         val highResPhotoUri = contactsRepository.getContactHighResPhotoUri(match.contactId) ?: match.photoUri
         launch(Dispatchers.Main.immediate) {
-          if (activeCalls.containsKey(callId)) {
+          if (activeCalls.containsKey(callId) && lastResolvedHandleByCallId[callId] == rawNumber) {
             contactOverrides[callId] = match.displayName to highResPhotoUri
             publishState()
           }
@@ -429,6 +677,7 @@ class CallController @Inject constructor(
 
   private fun publishState(dismissIfEmpty: Boolean = false) {
     val mapped = visibleTelecomCalls().map { (callId, call) -> mapCallToUi(callId, call) }
+    val dismissedNow = dismissIfEmpty && mapped.isEmpty()
     _uiState.update { prev ->
       prev.copy(
         calls = mapped,
@@ -437,6 +686,13 @@ class CallController @Inject constructor(
           dismissIfEmpty = dismissIfEmpty,
           visibleCallsEmpty = mapped.isEmpty(),
         ),
+        lastDismissedByIgnoreElapsedMs = if (dismissedNow) {
+          SystemClock.elapsedRealtime()
+        } else if (mapped.isNotEmpty()) {
+          0L
+        } else {
+          prev.lastDismissedByIgnoreElapsedMs
+        },
       )
     }
     refreshNotifications()
@@ -451,21 +707,29 @@ class CallController @Inject constructor(
       notificationManager.cancelIncomingNotification()
     }
 
-    val ongoing = state.primaryCall?.takeIf {
-      it.status != CallStatus.DISCONNECTED && it.status != CallStatus.RINGING
-    } ?: state.calls.firstOrNull {
-      it.status != CallStatus.DISCONNECTED && it.status != CallStatus.RINGING
-    }
+    fun isOngoingNotifStatus(status: CallStatus): Boolean =
+      status == CallStatus.ACTIVE ||
+        status == CallStatus.HOLDING ||
+        status == CallStatus.DIALING ||
+        status == CallStatus.CONNECTING
+
+    val ongoing = state.primaryCall?.takeIf { isOngoingNotifStatus(it.status) }
+      ?: state.calls.firstOrNull { isOngoingNotifStatus(it.status) }
     val service = inCallService
     if (ongoing != null && service != null) {
       val notification = notificationManager.buildOngoingCallNotification(ongoing, state.audio.isMuted)
-      runCatching {
+      val startedFg = runCatching {
         service.startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notification)
+      }.isSuccess
+      if (!startedFg) {
+        val fallbackNotif = notificationManager.buildOngoingCallFallbackNotification(ongoing, state.audio.isMuted)
+        notificationManager.showOngoingFallbackNotification(fallbackNotif)
       }
     } else if (service != null) {
       runCatching {
         service.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
       }
+      notificationManager.cancelOngoingNotification()
     }
   }
 
@@ -523,19 +787,23 @@ class CallController @Inject constructor(
     return suggestions.mapNotNull { it.phoneAccountHandle }
   }
 
-  private fun mapCallStatus(state: Int): CallStatus = when (state) {
-    Call.STATE_SELECT_PHONE_ACCOUNT -> CallStatus.SELECT_PHONE_ACCOUNT
-    Call.STATE_RINGING, Call.STATE_SIMULATED_RINGING -> CallStatus.RINGING
-    Call.STATE_ACTIVE -> CallStatus.ACTIVE
-    Call.STATE_HOLDING -> CallStatus.HOLDING
-    Call.STATE_DISCONNECTING -> CallStatus.DISCONNECTING
-    Call.STATE_DISCONNECTED -> CallStatus.DISCONNECTED
-    Call.STATE_NEW, Call.STATE_AUDIO_PROCESSING -> CallStatus.CONNECTING
+  private fun mapCallStatus(state: Int): CallStatus = when {
+    state == Call.STATE_SELECT_PHONE_ACCOUNT -> CallStatus.SELECT_PHONE_ACCOUNT
+    isRingingState(state) -> CallStatus.RINGING
+    state == Call.STATE_ACTIVE -> CallStatus.ACTIVE
+    state == Call.STATE_HOLDING -> CallStatus.HOLDING
+    state == Call.STATE_DISCONNECTING -> CallStatus.DISCONNECTING
+    state == Call.STATE_DISCONNECTED -> CallStatus.DISCONNECTED
+    state == Call.STATE_NEW || isAudioProcessingState(state) -> CallStatus.CONNECTING
     else -> CallStatus.DIALING
   }
 
+  private fun isAudioProcessingState(state: Int): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state == Call.STATE_AUDIO_PROCESSING
+
   private fun isRingingState(state: Int): Boolean =
-    state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
+    state == Call.STATE_RINGING ||
+      (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && state == Call.STATE_SIMULATED_RINGING)
 
   private fun isCallIgnored(callId: Int, call: Call): Boolean {
     val state = callStateOf(call)
@@ -549,7 +817,11 @@ class CallController @Inject constructor(
 
   private fun visibleTelecomCalls(): List<Pair<Int, Call>> =
     activeCalls.entries
-      .filter { (callId, call) -> call.parent == null && !isCallIgnored(callId, call) }
+      .filter { (callId, call) ->
+        call.parent == null &&
+          !pendingSilentCheckCallIds.contains(callId) &&
+          !isCallIgnored(callId, call)
+      }
       .map { it.key to it.value }
 
   private fun callStateOf(call: Call): Int =
@@ -565,7 +837,14 @@ class CallController @Inject constructor(
     return calls.firstOrNull { isRingingState(callStateOf(it)) }
       ?: calls.firstOrNull { callStateOf(it) == Call.STATE_SELECT_PHONE_ACCOUNT }
       ?: calls.firstOrNull { callStateOf(it) == Call.STATE_ACTIVE }
-      ?: calls.firstOrNull { callStateOf(it) == Call.STATE_DIALING }
+      ?: calls.firstOrNull {
+        val st = callStateOf(it)
+        st == Call.STATE_DIALING || st == Call.STATE_CONNECTING
+      }
+      ?: calls.firstOrNull {
+        val st = callStateOf(it)
+        st == Call.STATE_NEW || isAudioProcessingState(st)
+      }
       ?: calls.firstOrNull()
   }
 

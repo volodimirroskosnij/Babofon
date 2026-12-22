@@ -114,13 +114,14 @@ class SimManager @Inject constructor(
   private fun getOrBuildSnapshot(): SimCacheSnapshot {
     ensureSubscriptionListenerRegistered()
     val now = System.currentTimeMillis()
+    val ttlMs = if (listenerRegistered) 30_000L else 10_000L
     val current = cacheSnapshot
-    if (current != null && (listenerRegistered || now - current.updatedAtMillis < 10_000L)) {
+    if (current != null && now - current.updatedAtMillis < ttlMs) {
       return current
     }
     synchronized(cacheLock) {
       val doubleChecked = cacheSnapshot
-      if (doubleChecked != null && (listenerRegistered || now - doubleChecked.updatedAtMillis < 10_000L)) {
+      if (doubleChecked != null && now - doubleChecked.updatedAtMillis < ttlMs) {
         return doubleChecked
       }
       return buildSnapshot(now).also { cacheSnapshot = it }
@@ -248,11 +249,14 @@ class SimManager @Inject constructor(
   ): PhoneAccountHandle? {
     val subId = sub.subscriptionId
     val subIdStr = subId.toString()
+    val iccId = runCatching { sub.iccId?.trim() }.getOrNull().orEmpty()
     val available = accounts.filterNot { it in usedHandles }
 
     return available.firstOrNull { handle ->
       val handleSubId = subscriptionIdOf(handle)
-      handleSubId == subId || handle.id == subIdStr
+      handleSubId == subId ||
+        handle.id == subIdStr ||
+        (iccId.isNotEmpty() && handle.id.equals(iccId, ignoreCase = true))
     } ?: available.firstOrNull { handle ->
       val label = runCatching { telecomManager?.getPhoneAccount(handle)?.label?.toString() }.getOrNull()
       !label.isNullOrBlank() && label == sub.displayName?.toString()

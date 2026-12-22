@@ -15,14 +15,12 @@ import com.babofon.app.data.sms.SmsRepository
 import com.babofon.app.data.sms.SmsThreadItemUi
 import com.babofon.app.feature.messages.notification.SmsNotificationManager
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -84,8 +82,8 @@ class MessagesViewModel @Inject constructor(
     }
   }
 
-  fun requestDefaultSmsIntent(): Intent? =
-    permissionsManager.createRoleIntent(PermissionsManager.ROLE_SMS)
+  fun requestDefaultSmsIntent(): Intent =
+    permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_SMS)
 
   fun onSearchQueryChange(query: String) {
     searchQuery = query
@@ -137,11 +135,14 @@ class MessagesViewModel @Inject constructor(
     }
   }
 
-  fun deleteThreads(threadIds: Set<Long>) {
+  fun deleteThreads(threadIds: Set<Long>, onResult: (Boolean) -> Unit = {}) {
     if (threadIds.isEmpty()) return
     viewModelScope.launch {
-      smsRepository.deleteThreads(threadIds)
-      threadIds.forEach { notificationManager.cancelForThread(it) }
+      val ok = smsRepository.deleteThreads(threadIds)
+      if (ok) {
+        threadIds.forEach { notificationManager.cancelForThread(it) }
+      }
+      onResult(ok)
     }
   }
 

@@ -23,7 +23,10 @@ sealed class AppRoute(val route: String) {
     fun createRoute(contactId: Long): String = "contact_edit/$contactId"
   }
 
-  object NewMessage : AppRoute("new_message")
+  object NewMessage : AppRoute("new_message?body={body}") {
+    fun createRoute(body: String = ""): String =
+      if (body.isBlank()) "new_message" else "new_message?body=${Uri.encode(body)}"
+  }
 
   object SmsThread : AppRoute("sms_thread?threadId={threadId}&address={address}&body={body}&confirmed={confirmed}") {
     fun createRoute(

@@ -160,13 +160,32 @@ class SmsRepository @Inject constructor(
     if (targetKey.isEmpty()) return@withContext null
 
     val seenThreads = HashSet<Long>()
+    val digitsOnly = clean.filter { it.isDigit() }
+    val likePattern = if (digitsOnly.length >= 4) {
+      "%" + digitsOnly.takeLast(4).toCharArray().joinToString("%") + "%"
+    } else if (digitsOnly.length >= 2) {
+      "%" + digitsOnly.toCharArray().joinToString("%") + "%"
+    } else {
+      null
+    }
+    val selection = if (likePattern != null) {
+      "${Telephony.Sms.THREAD_ID} > 0 AND ${Telephony.Sms.ADDRESS} LIKE ?"
+    } else {
+      "${Telephony.Sms.THREAD_ID} > 0"
+    }
+    val selectionArgs = if (likePattern != null) {
+      arrayOf(likePattern)
+    } else {
+      null
+    }
     runCatching {
-      resolver.query(
-        Telephony.Sms.CONTENT_URI,
-        arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS),
-        "${Telephony.Sms.THREAD_ID} > 0",
-        null,
-        "${Telephony.Sms.DATE} DESC",
+      resolver.queryPagedCompat(
+        uri = Telephony.Sms.CONTENT_URI,
+        projection = arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS),
+        selection = selection,
+        selectionArgs = selectionArgs,
+        sortOrder = "${Telephony.Sms.DATE} DESC",
+        limit = 500,
       )?.use { cursor ->
         while (cursor.moveToNext()) {
           val tid = cursor.getLong(0)
@@ -272,11 +291,11 @@ class SmsRepository @Inject constructor(
     deletedTotal > 0
   }
 
-  suspend fun deleteMessage(messageId: Long) = withContext(Dispatchers.IO) {
+  suspend fun deleteMessage(messageId: Long): Boolean = withContext(Dispatchers.IO) {
     runCatching {
       val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
-      resolver.delete(uri, null, null)
-    }
+      resolver.delete(uri, null, null) > 0
+    }.getOrDefault(false)
   }
 
   private fun hasReadSmsPermission(): Boolean =

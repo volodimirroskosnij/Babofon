@@ -60,6 +60,7 @@ data class InCallUiState(
   val calls: List<ActiveCallUi> = emptyList(),
   val audio: CallAudioUi = CallAudioUi(),
   val dismissUiSeq: Long = 0L,
+  val lastDismissedByIgnoreElapsedMs: Long = 0L,
 ) {
   val primaryCall: ActiveCallUi?
     get() = calls.firstOrNull { it.status == CallStatus.RINGING }
@@ -86,6 +87,13 @@ object InCallVisibilityPolicy {
     isDisconnectingOrDisconnected: Boolean,
     ignoredCallIds: Set<Int>,
   ): Boolean = (isRinging || isDisconnectingOrDisconnected) && ignoredCallIds.contains(callId)
+
+  fun shouldAutoSilenceUnknownCaller(
+    silentUnknownEnabled: Boolean,
+    isRinging: Boolean,
+    isEmergencyCallback: Boolean,
+    isSavedContact: Boolean,
+  ): Boolean = silentUnknownEnabled && isRinging && !isEmergencyCallback && !isSavedContact
 
   fun nextDismissUiSeq(currentSeq: Long, dismissIfEmpty: Boolean, visibleCallsEmpty: Boolean): Long =
     if (dismissIfEmpty && visibleCallsEmpty) currentSeq + 1L else currentSeq

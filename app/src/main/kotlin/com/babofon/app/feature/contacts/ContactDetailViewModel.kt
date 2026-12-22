@@ -81,7 +81,17 @@ class ContactDetailViewModel @Inject constructor(
     val nextFavorite = !current.isFavorite
     _uiState.update { it.copy(detail = current.copy(isFavorite = nextFavorite)) }
     viewModelScope.launch {
-      contactsRepository.toggleFavorite(current.contactId, nextFavorite)
+      val updated = contactsRepository.toggleFavorite(current.contactId, nextFavorite)
+      if (!updated) {
+        _uiState.update { state ->
+          val detail = state.detail
+          if (detail != null && detail.contactId == current.contactId) {
+            state.copy(detail = detail.copy(isFavorite = current.isFavorite))
+          } else {
+            state
+          }
+        }
+      }
     }
   }
 

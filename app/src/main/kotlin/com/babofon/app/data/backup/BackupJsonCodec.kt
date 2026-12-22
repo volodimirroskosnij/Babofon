@@ -15,6 +15,7 @@ object BackupJsonCodec {
       put("snowfallEnabled", payload.snowfallEnabled)
       put("garlandEnabled", payload.garlandEnabled)
       put("smsComposeWarningEnabled", payload.smsComposeWarningEnabled)
+      put("silentUnknownCallersEnabled", payload.silentUnknownCallersEnabled)
       if (payload.appLanguage != null) put("appLanguage", payload.appLanguage)
       if (payload.themePackId != null) put("themePackId", payload.themePackId)
       if (payload.preferredAccountName != null) put("preferredAccountName", payload.preferredAccountName)
@@ -35,12 +36,13 @@ object BackupJsonCodec {
     return root.toString(2)
   }
 
-  fun decodeSettings(json: String): BackupSettingsPayload {
+  fun decodeSettings(json: String, maxThreadMeta: Int = 5_000): BackupSettingsPayload {
     val root = JSONObject(json)
     val metaArr = root.optJSONArray("threadMeta") ?: JSONArray()
-    val meta = ArrayList<BackupThreadMeta>(metaArr.length())
-    for (i in 0 until metaArr.length()) {
-      val obj = metaArr.getJSONObject(i)
+    val metaCount = minOf(metaArr.length(), maxThreadMeta.coerceAtLeast(0))
+    val meta = ArrayList<BackupThreadMeta>(metaCount)
+    for (i in 0 until metaCount) {
+      val obj = metaArr.optJSONObject(i) ?: continue
       meta.add(
         BackupThreadMeta(
           address = obj.optString("address"),
@@ -64,6 +66,7 @@ object BackupJsonCodec {
     val snowfallEnabled = root.optBoolean("snowfallEnabled", true)
     val garlandEnabled = root.optBoolean("garlandEnabled", true)
     val smsComposeWarningEnabled = root.optBoolean("smsComposeWarningEnabled", true)
+    val silentUnknownCallersEnabled = root.optBoolean("silentUnknownCallersEnabled", false)
     return BackupSettingsPayload(
       themeMode = root.optString("themeMode", "SYSTEM"),
       defaultSim = root.optString("defaultSim", "ASK"),
@@ -78,6 +81,7 @@ object BackupJsonCodec {
       snowfallEnabled = snowfallEnabled,
       garlandEnabled = garlandEnabled,
       smsComposeWarningEnabled = smsComposeWarningEnabled,
+      silentUnknownCallersEnabled = silentUnknownCallersEnabled,
     )
   }
 
@@ -99,11 +103,12 @@ object BackupJsonCodec {
     return arr.toString()
   }
 
-  fun decodeSms(json: String): List<BackupSmsEntry> {
+  fun decodeSms(json: String, maxItems: Int = 50_000): List<BackupSmsEntry> {
     val arr = JSONArray(json)
-    val result = ArrayList<BackupSmsEntry>(arr.length())
-    for (i in 0 until arr.length()) {
-      val obj = arr.getJSONObject(i)
+    val count = minOf(arr.length(), maxItems.coerceAtLeast(0))
+    val result = ArrayList<BackupSmsEntry>(count)
+    for (i in 0 until count) {
+      val obj = arr.optJSONObject(i) ?: continue
       result.add(
         BackupSmsEntry(
           address = obj.optString("address"),
@@ -137,11 +142,12 @@ object BackupJsonCodec {
     return arr.toString()
   }
 
-  fun decodeCalls(json: String): List<BackupCallEntry> {
+  fun decodeCalls(json: String, maxItems: Int = 50_000): List<BackupCallEntry> {
     val arr = JSONArray(json)
-    val result = ArrayList<BackupCallEntry>(arr.length())
-    for (i in 0 until arr.length()) {
-      val obj = arr.getJSONObject(i)
+    val count = minOf(arr.length(), maxItems.coerceAtLeast(0))
+    val result = ArrayList<BackupCallEntry>(count)
+    for (i in 0 until count) {
+      val obj = arr.optJSONObject(i) ?: continue
       result.add(
         BackupCallEntry(
           number = obj.optString("number"),
@@ -159,8 +165,14 @@ object BackupJsonCodec {
 
   fun encodeBlocklist(numbers: List<String>): String = JSONArray(numbers).toString()
 
-  fun decodeBlocklist(json: String): List<String> {
+  fun decodeBlocklist(json: String, maxItems: Int = 5_000): List<String> {
     val arr = JSONArray(json)
-    return List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
+    val count = minOf(arr.length(), maxItems.coerceAtLeast(0))
+    val result = ArrayList<String>(count)
+    for (i in 0 until count) {
+      val item = arr.optString(i)
+      if (item.isNotBlank()) result.add(item)
+    }
+    return result
   }
 }

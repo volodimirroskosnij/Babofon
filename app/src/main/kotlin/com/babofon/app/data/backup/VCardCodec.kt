@@ -10,6 +10,9 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 
 object VCardCodec {
+  private const val MAX_UNFOLDED_LINE_CHARS = 32_768
+  private const val MAX_RAW_LINES = 500_000
+  private const val MAX_VCARDS = 20_000
 
   fun encodeAll(contacts: List<ContactDetail>): String = buildString {
     contacts.forEach { contact ->
@@ -60,7 +63,6 @@ object VCardCodec {
   }
 
   fun parseAll(rawVcf: String): List<ContactDraft> {
-    val unfolded = unfoldLines(rawVcf)
     val result = mutableListOf<ContactDraft>()
     var inCard = false
     var fn = ""
@@ -83,12 +85,12 @@ object VCardCodec {
       note = ""
     }
 
-    for (line in unfolded) {
+    fun processUnfoldedLine(line: String): Boolean {
       val trimmed = line.trim()
       if (trimmed.equals("BEGIN:VCARD", ignoreCase = true)) {
         inCard = true
         resetCard()
-        continue
+        return true
       }
       if (trimmed.equals("END:VCARD", ignoreCase = true)) {
         if (inCard) {
@@ -108,15 +110,19 @@ object VCardCodec {
           )
           if (draft.hasValidContent()) {
             result.add(draft)
+            if (result.size >= MAX_VCARDS) {
+              inCard = false
+              return false
+            }
           }
         }
         inCard = false
-        continue
+        return true
       }
-      if (!inCard) continue
+      if (!inCard) return true
 
       val colonIndex = line.indexOf(':')
-      if (colonIndex <= 0) continue
+      if (colonIndex <= 0) return true
       val header = line.substring(0, colonIndex).uppercase()
       val rawValue = line.substring(colonIndex + 1)
       val isQuotedPrintable = header.contains("QUOTED-PRINTABLE")
@@ -172,7 +178,10 @@ object VCardCodec {
         "BDAY" -> if (birthday.isBlank()) birthday = decodeScalar(rawValue).trim()
         "NOTE" -> if (note.isBlank()) note = decodeScalar(rawValue).trim()
       }
+      return true
     }
+
+    forEachUnfoldedLine(rawVcf, ::processUnfoldedLine)
     return result
   }
 
@@ -182,24 +191,65 @@ object VCardCodec {
     return line.substring(0, colonIdx).uppercase().contains("QUOTED-PRINTABLE")
   }
 
-  private fun unfoldLines(raw: String): List<String> {
-    val lines = raw.replace("\r\n", "\n").replace("\r", "\n").split('\n')
-    val unfolded = ArrayList<String>(lines.size)
+  private fun forEachUnfoldedLine(raw: String, onLine: (String) -> Boolean) {
+    val current = StringBuilder()
+    var hasCurrent = false
+    var currentIsQp = false
     var continueQp = false
-    for (line in lines) {
-      if (continueQp && unfolded.isNotEmpty()) {
-        val prev = unfolded.last().dropLast(1)
-        unfolded[unfolded.lastIndex] = prev + line
-        continueQp = line.endsWith("=")
-      } else if ((line.startsWith(" ") || line.startsWith("\t")) && unfolded.isNotEmpty()) {
-        unfolded[unfolded.lastIndex] = unfolded.last() + line.drop(1)
-        continueQp = isQuotedPrintableLine(unfolded.last()) && line.endsWith("=")
-      } else {
-        unfolded.add(line)
-        continueQp = isQuotedPrintableLine(line) && line.endsWith("=")
+    var linesSeen = 0
+    val n = raw.length
+    var i = 0
+
+    fun flushCurrent(): Boolean {
+      if (!hasCurrent) return true
+      val keepGoing = onLine(current.toString())
+      current.setLength(0)
+      hasCurrent = false
+      currentIsQp = false
+      continueQp = false
+      return keepGoing
+    }
+
+    fun appendCapped(fragment: String) {
+      val remaining = MAX_UNFOLDED_LINE_CHARS - current.length
+      if (remaining > 0) {
+        current.append(fragment, 0, minOf(fragment.length, remaining))
       }
     }
-    return unfolded
+
+    while (i <= n && linesSeen < MAX_RAW_LINES) {
+      var lineEnd = i
+      while (lineEnd < n && raw[lineEnd] != '\n' && raw[lineEnd] != '\r') {
+        lineEnd++
+      }
+      val line = raw.substring(i, lineEnd)
+      linesSeen++
+
+      if (continueQp && hasCurrent) {
+        if (current.isNotEmpty() && current[current.length - 1] == '=') {
+          current.setLength(current.length - 1)
+        }
+        appendCapped(line)
+        continueQp = line.endsWith("=")
+      } else if ((line.startsWith(" ") || line.startsWith("\t")) && hasCurrent) {
+        appendCapped(line.substring(1))
+        continueQp = currentIsQp && line.endsWith("=")
+      } else {
+        if (!flushCurrent()) return
+        hasCurrent = true
+        currentIsQp = isQuotedPrintableLine(line)
+        appendCapped(line)
+        continueQp = currentIsQp && line.endsWith("=")
+      }
+
+      if (lineEnd >= n) break
+      i = if (raw[lineEnd] == '\r' && lineEnd + 1 < n && raw[lineEnd + 1] == '\n') {
+        lineEnd + 2
+      } else {
+        lineEnd + 1
+      }
+    }
+    flushCurrent()
   }
 
   private fun sanitizeSingleLine(text: String): String =

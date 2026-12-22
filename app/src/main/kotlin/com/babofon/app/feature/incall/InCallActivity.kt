@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.telecom.CallAudioState
 import android.telecom.TelecomManager
 import android.view.WindowManager
@@ -88,6 +89,7 @@ class InCallActivity : ComponentActivity() {
 
   companion object {
     const val EXTRA_SHOW_DIALPAD = "extra_show_dialpad"
+    const val EXTRA_ANSWER_CALL_ID = "extra_answer_call_id"
   }
 
   @Inject lateinit var callController: CallController
@@ -104,7 +106,7 @@ class InCallActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    requestedShowDialpad = intent?.getBooleanExtra(EXTRA_SHOW_DIALPAD, false) == true
+    handleIncomingIntent(intent)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       setShowWhenLocked(true)
       setTurnScreenOn(true)
@@ -133,21 +135,24 @@ class InCallActivity : ComponentActivity() {
       val remotePacks by gitHubUpdateRepository.remoteThemePacks.collectAsStateWithLifecycle()
 
       val initialDismissSeq = remember { uiState.dismissUiSeq }
-      var suppressedEndScreen by remember { mutableStateOf(false) }
+      val recentlyDismissedByIgnore = uiState.calls.isEmpty() &&
+        uiState.lastDismissedByIgnoreElapsedMs > 0L &&
+        (SystemClock.elapsedRealtime() - uiState.lastDismissedByIgnoreElapsedMs) < 3_000L
+      var suppressedEndScreen by remember { mutableStateOf(recentlyDismissedByIgnore) }
 
-      LaunchedEffect(uiState.dismissUiSeq, uiState.calls) {
-        if (uiState.calls.isEmpty() && uiState.dismissUiSeq > initialDismissSeq) {
+      LaunchedEffect(uiState.dismissUiSeq, uiState.calls, recentlyDismissedByIgnore) {
+        if (uiState.calls.isEmpty() && (uiState.dismissUiSeq > initialDismissSeq || recentlyDismissedByIgnore)) {
           suppressedEndScreen = true
           finish()
         }
       }
 
       var hadCall by remember { mutableStateOf(false) }
-      LaunchedEffect(uiState.calls, uiState.dismissUiSeq) {
+      LaunchedEffect(uiState.calls, uiState.dismissUiSeq, recentlyDismissedByIgnore) {
         if (uiState.calls.isNotEmpty()) {
           hadCall = true
           suppressedEndScreen = false
-        } else if (uiState.dismissUiSeq <= initialDismissSeq) {
+        } else if (uiState.dismissUiSeq <= initialDismissSeq && !recentlyDismissedByIgnore) {
           delay(if (hadCall) 350L else 1200L)
           if (callController.uiState.value.calls.isEmpty()) {
             finish()
@@ -209,8 +214,19 @@ class InCallActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    if (intent.getBooleanExtra(EXTRA_SHOW_DIALPAD, false)) {
+    handleIncomingIntent(intent)
+  }
+
+  private fun handleIncomingIntent(incomingIntent: Intent?) {
+    if (incomingIntent == null) return
+    if (incomingIntent.getBooleanExtra(EXTRA_SHOW_DIALPAD, false)) {
       requestedShowDialpad = true
+      incomingIntent.removeExtra(EXTRA_SHOW_DIALPAD)
+    }
+    val answerCallId = incomingIntent.getIntExtra(EXTRA_ANSWER_CALL_ID, -1)
+    if (answerCallId > 0) {
+      incomingIntent.removeExtra(EXTRA_ANSWER_CALL_ID)
+      callController.answerRingingCall(answerCallId)
     }
   }
 
@@ -299,6 +315,7 @@ private fun InCallScreen(
   var showKeypad by rememberSaveable { mutableStateOf(initialShowKeypad) }
   var dtmfPreview by rememberSaveable { mutableStateOf("") }
   var dtmfJob by remember { mutableStateOf<Job?>(null) }
+  var dtmfSeq by remember { mutableStateOf(0) }
   var showBtDialog by rememberSaveable { mutableStateOf(false) }
   var elapsedSeconds by remember { mutableStateOf(0L) }
 
@@ -546,13 +563,18 @@ private fun InCallScreen(
                 onDigitClick = { digit ->
                   dtmfPreview += digit
                   dtmfJob?.cancel()
+                  val currentSeq = dtmfSeq + 1
+                  dtmfSeq = currentSeq
+                  onStopDtmf()
                   dtmfJob = scope.launch {
                     onDtmfDigit(digit)
                     try {
                       delay(120L)
                     } finally {
                       withContext(NonCancellable) {
-                        onStopDtmf()
+                        if (dtmfSeq == currentSeq) {
+                          onStopDtmf()
+                        }
                       }
                     }
                   }

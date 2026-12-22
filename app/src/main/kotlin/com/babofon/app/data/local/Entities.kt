@@ -105,3 +105,12 @@ data class BlockedContactEntity(
   @ColumnInfo(name = "contact_id")
   val contactId: Long,
 )
+
+@Entity(tableName = "ignored_call_history")
+data class IgnoredCallHistoryEntity(
+  @PrimaryKey
+  @ColumnInfo(name = "call_log_id")
+  val callLogId: Long,
+  @ColumnInfo(name = "created_at_millis")
+  val createdAtMillis: Long,
+)

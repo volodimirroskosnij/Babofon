@@ -24,6 +24,9 @@ import com.babofon.app.core.phone.PhoneNumberNormalizer
 import com.babofon.app.core.telecom.SimManager
 import com.babofon.app.data.blocklist.BlocklistRepository
 import com.babofon.app.data.contacts.ContactsRepository
+import com.babofon.app.data.local.IgnoredCallHistoryDao
+import com.babofon.app.data.local.IgnoredCallHistoryEntity
+import com.babofon.app.feature.incall.IgnoredCallTracker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -54,11 +57,16 @@ class CallLogRepository @Inject constructor(
   private val blocklistRepository: BlocklistRepository,
   private val normalizer: PhoneNumberNormalizer,
   private val simManager: SimManager,
+  private val ignoredCallHistoryDao: IgnoredCallHistoryDao,
+  private val ignoredCallTracker: IgnoredCallTracker,
 ) {
   private val resolver: ContentResolver = context.contentResolver
 
   private fun hasReadCallLog(): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+
+  private fun hasWriteCallLog(): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALL_LOG) == PackageManager.PERMISSION_GRANTED
 
   @OptIn(FlowPreview::class)
   fun observePagedCalls(filter: CallLogFilter, query: String): Flow<PagingData<CallLogItemUi>> {
@@ -81,6 +89,8 @@ class CallLogRepository @Inject constructor(
           blocklistRepository = blocklistRepository,
           normalizer = normalizer,
           simManager = simManager,
+          ignoredCallHistoryDao = ignoredCallHistoryDao,
+          ignoredCallTracker = ignoredCallTracker,
           filter = filter,
           query = trimmedQuery,
         ).also { currentSource.set(it) }
@@ -92,6 +102,7 @@ class CallLogRepository @Inject constructor(
           observeCallLogChanges(),
           contactsRepository.contactCacheRevision.drop(1).map { Unit },
           blocklistRepository.blockedSnapshotFlow.drop(1).map { Unit },
+          ignoredCallHistoryDao.observeAllIds().drop(1).map { Unit },
         )
           .debounce(250L)
           .collect { currentSource.get()?.invalidate() }
@@ -105,6 +116,7 @@ class CallLogRepository @Inject constructor(
   }
 
   suspend fun markMissedCallsAsRead() = withContext(Dispatchers.IO) {
+    if (!hasWriteCallLog()) return@withContext
     val values = ContentValues().apply {
       put(CallLog.Calls.NEW, 0)
       put(CallLog.Calls.IS_READ, 1)
@@ -119,6 +131,166 @@ class CallLogRepository @Inject constructor(
     }
   }
 
+  suspend fun loadUnreadMissedCalls(limit: Int = 20): List<UnreadMissedCall> = withContext(Dispatchers.IO) {
+    if (!hasReadCallLog()) return@withContext emptyList()
+    data class RawMissed(
+      val id: Long,
+      val number: String,
+      val presentation: Int,
+      val cachedName: String?,
+      val date: Long,
+    )
+    val rawRows = ArrayList<RawMissed>()
+    runCatching {
+      resolver.queryPagedCompat(
+        uri = CallLog.Calls.CONTENT_URI,
+        projection = arrayOf(
+          CallLog.Calls._ID,
+          CallLog.Calls.NUMBER,
+          CallLog.Calls.NUMBER_PRESENTATION,
+          CallLog.Calls.CACHED_NAME,
+          CallLog.Calls.DATE,
+        ),
+        selection = "${CallLog.Calls.TYPE} = ? AND (${CallLog.Calls.NEW} = 1 OR ${CallLog.Calls.IS_READ} = 0)",
+        selectionArgs = arrayOf(CallLog.Calls.MISSED_TYPE.toString()),
+        sortOrder = "${CallLog.Calls.DATE} DESC, ${CallLog.Calls._ID} DESC",
+        limit = limit,
+      )?.use { cursor ->
+        while (cursor.moveToNext() && rawRows.size < limit) {
+          rawRows.add(
+            RawMissed(
+              id = cursor.getLong(0),
+              number = cursor.getString(1).orEmpty(),
+              presentation = cursor.getInt(2),
+              cachedName = cursor.getString(3),
+              date = cursor.getLong(4),
+            ),
+          )
+        }
+      }
+    }
+    if (rawRows.isEmpty()) return@withContext emptyList()
+
+    val blockedSnapshot = blocklistRepository.blockedSnapshotFlow.value
+    val region = normalizer.defaultRegion()
+    val visibleRows = rawRows.filter { rec ->
+      val isAllowed = rec.presentation == CallLog.Calls.PRESENTATION_ALLOWED && rec.number.isNotBlank()
+      if (!isAllowed) {
+        true
+      } else {
+        val analyzed = normalizer.analyze(rec.number, region)
+        !blocklistRepository.isPrecomputedBlocked(blockedSnapshot, analyzed.comparisonKey, analyzed.e164)
+      }
+    }
+    if (visibleRows.isEmpty()) return@withContext emptyList()
+
+    val allowedNumbers = visibleRows
+      .filter { it.presentation == CallLog.Calls.PRESENTATION_ALLOWED && it.number.isNotBlank() }
+      .map { it.number }
+    val contactsByRaw = contactsRepository.findContactsForRawNumbers(allowedNumbers)
+
+    visibleRows.map { rec ->
+      val isAllowed = rec.presentation == CallLog.Calls.PRESENTATION_ALLOWED && rec.number.isNotBlank()
+      val formattedNumber = when (rec.presentation) {
+        CallLog.Calls.PRESENTATION_RESTRICTED -> context.getString(R.string.call_private_number)
+        CallLog.Calls.PRESENTATION_UNKNOWN -> context.getString(R.string.call_unknown_number)
+        CallLog.Calls.PRESENTATION_PAYPHONE -> context.getString(R.string.call_payphone_number)
+        else -> normalizer.formatForDisplay(rec.number, region).ifBlank {
+          context.getString(R.string.call_unknown_number)
+        }
+      }
+      val displayName = if (isAllowed) {
+        contactsByRaw[rec.number]?.displayName
+          ?: rec.cachedName?.takeIf { it.isNotBlank() }
+          ?: formattedNumber
+      } else {
+        formattedNumber
+      }
+      UnreadMissedCall(
+        id = rec.id,
+        rawNumber = if (isAllowed) rec.number else "",
+        presentation = rec.presentation,
+        displayName = displayName,
+        timestampMillis = rec.date,
+      )
+    }
+  }
+
+  suspend fun markCallEntriesAsRead(callIds: Collection<Long>): Int = withContext(Dispatchers.IO) {
+    if (callIds.isEmpty() || !hasWriteCallLog()) return@withContext 0
+    val values = ContentValues().apply {
+      put(CallLog.Calls.NEW, 0)
+      put(CallLog.Calls.IS_READ, 1)
+    }
+    var updatedTotal = 0
+    callIds.distinct().chunked(200).forEach { chunk ->
+      val placeholders = chunk.joinToString(",") { "?" }
+      val args = chunk.map { it.toString() }.toTypedArray()
+      updatedTotal += runCatching {
+        resolver.update(
+          CallLog.Calls.CONTENT_URI,
+          values,
+          "${CallLog.Calls._ID} IN ($placeholders)",
+          args,
+        )
+      }.getOrDefault(0)
+    }
+    updatedTotal
+  }
+
+  suspend fun getRecordedIgnoredCallIds(): Set<Long> = withContext(Dispatchers.IO) {
+    runCatching { ignoredCallHistoryDao.getAllIds().toHashSet() }.getOrDefault(emptySet())
+  }
+
+  suspend fun recordIgnoredCallEntries(callIds: Collection<Long>) = withContext(Dispatchers.IO) {
+    if (callIds.isEmpty()) return@withContext
+    val now = System.currentTimeMillis()
+    val cutoff = now - 180L * 24L * 60L * 60L * 1000L
+    runCatching {
+      ignoredCallHistoryDao.deleteOlderThan(cutoff)
+      callIds.distinct().chunked(200).forEach { chunk ->
+        ignoredCallHistoryDao.insertAll(chunk.map { IgnoredCallHistoryEntity(callLogId = it, createdAtMillis = now) })
+      }
+    }
+  }
+
+  suspend fun findRecentMissedCallEntries(sinceMillis: Long, limit: Int = 20): List<UnreadMissedCall> =
+    withContext(Dispatchers.IO) {
+      if (!hasReadCallLog()) return@withContext emptyList()
+      val rows = ArrayList<UnreadMissedCall>()
+      runCatching {
+        resolver.queryPagedCompat(
+          uri = CallLog.Calls.CONTENT_URI,
+          projection = arrayOf(
+            CallLog.Calls._ID,
+            CallLog.Calls.NUMBER,
+            CallLog.Calls.NUMBER_PRESENTATION,
+            CallLog.Calls.DATE,
+          ),
+          selection = "${CallLog.Calls.TYPE} = ? AND ${CallLog.Calls.DATE} >= ?",
+          selectionArgs = arrayOf(CallLog.Calls.MISSED_TYPE.toString(), sinceMillis.toString()),
+          sortOrder = "${CallLog.Calls.DATE} DESC, ${CallLog.Calls._ID} DESC",
+          limit = limit,
+        )?.use { cursor ->
+          while (cursor.moveToNext() && rows.size < limit) {
+            val presentation = cursor.getInt(2)
+            val number = cursor.getString(1).orEmpty()
+            val isAllowed = presentation == CallLog.Calls.PRESENTATION_ALLOWED && number.isNotBlank()
+            rows.add(
+              UnreadMissedCall(
+                id = cursor.getLong(0),
+                rawNumber = if (isAllowed) number else "",
+                presentation = presentation,
+                displayName = number,
+                timestampMillis = cursor.getLong(3),
+              ),
+            )
+          }
+        }
+      }
+      rows
+    }
+
   suspend fun deleteCallEntry(callId: Long): Boolean = deleteCallEntries(setOf(callId))
 
   suspend fun deleteCallEntries(callIds: Set<Long>): Boolean = withContext(Dispatchers.IO) {
@@ -127,13 +299,17 @@ class CallLogRepository @Inject constructor(
     callIds.toList().chunked(200).forEach { chunk ->
       val placeholders = chunk.joinToString(",") { "?" }
       val args = chunk.map { it.toString() }.toTypedArray()
-      deletedTotal += runCatching {
+      val deleted = runCatching {
         resolver.delete(
           CallLog.Calls.CONTENT_URI,
           "${CallLog.Calls._ID} IN ($placeholders)",
           args,
         )
       }.getOrDefault(0)
+      deletedTotal += deleted
+      if (deleted > 0) {
+        runCatching { ignoredCallHistoryDao.deleteByIds(chunk) }
+      }
     }
     deletedTotal > 0
   }
@@ -166,6 +342,8 @@ private class CallLogPagingSource(
   private val blocklistRepository: BlocklistRepository,
   private val normalizer: PhoneNumberNormalizer,
   private val simManager: SimManager,
+  private val ignoredCallHistoryDao: IgnoredCallHistoryDao,
+  private val ignoredCallTracker: IgnoredCallTracker,
   private val filter: CallLogFilter,
   private val query: String,
 ) : PagingSource<CallLogPageKey, CallLogItemUi>() {
@@ -216,8 +394,10 @@ private class CallLogPagingSource(
         )
 
         val blockedSnapshot = blocklistRepository.blockedSnapshotFlow.value
+        val ignoredCallIds = runCatching { ignoredCallHistoryDao.getAllIds().toHashSet() }.getOrDefault(emptySet())
+        val nowMillis = System.currentTimeMillis()
         val region = normalizer.defaultRegion()
-        val formatter = BatchTimestampFormatter(System.currentTimeMillis())
+        val formatter = BatchTimestampFormatter(nowMillis)
         val mapped = ArrayList<CallLogItemUi>(limit)
         var cursorOffset = offset
         var scannedTotal = 0
@@ -310,6 +490,16 @@ private class CallLogPagingSource(
               formattedNumber
             }
 
+            val isIgnored = rec.type == CallLog.Calls.MISSED_TYPE && (
+              rec.id in ignoredCallIds ||
+                ignoredCallTracker.isCallLogRowIgnored(
+                  rawNumber = if (isAllowed) rec.number else "",
+                  presentation = presentation,
+                  callDateMillis = rec.date,
+                  nowMillis = nowMillis,
+                )
+              )
+
             mapped.add(
               CallLogItemUi(
                 id = rec.id,
@@ -320,7 +510,7 @@ private class CallLogPagingSource(
                 comparisonKey = key,
                 e164Number = e164,
                 photoUri = contactMatch?.photoUri,
-                direction = mapCallDirection(rec.type),
+                direction = if (isIgnored) CallDirection.IGNORED else mapCallDirection(rec.type),
                 timestampMillis = rec.date,
                 timestampLabel = formatter.format(rec.date),
                 durationSeconds = rec.duration,

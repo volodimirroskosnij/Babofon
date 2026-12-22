@@ -269,6 +269,7 @@ object ThemePackRegistry {
       } else {
         val primContainerLight = lerp(Color.White, primLight, 0.16f)
         val secContainerLight = lerp(Color.White, secLight, 0.14f)
+        val tertContainerLight = lerp(Color.White, tert, 0.22f)
         NewYearLightColorScheme.copy(
           primary = primLight,
           onPrimary = contrastOn(primLight),
@@ -284,6 +285,9 @@ object ThemePackRegistry {
           onSurfaceVariant = lerp(Color.Black, varLight, 0.35f),
           tertiary = tert,
           onTertiary = contrastOn(tert),
+          tertiaryContainer = tertContainerLight,
+          onTertiaryContainer = lerp(Color.Black, tert, 0.55f),
+          inversePrimary = primDark,
         )
       }
       val resolvedDark = if (isClassicNewYear) {
@@ -299,6 +303,7 @@ object ThemePackRegistry {
       } else {
         val primContainerDark = lerp(bgDark, primDark, 0.25f)
         val secContainerDark = lerp(bgDark, secDark, 0.22f)
+        val tertContainerDark = lerp(bgDark, tert, 0.26f)
         NewYearDarkColorScheme.copy(
           primary = primDark,
           onPrimary = contrastOn(primDark),
@@ -314,6 +319,9 @@ object ThemePackRegistry {
           onSurfaceVariant = lerp(Color.White, varDark, 0.3f),
           tertiary = tert,
           onTertiary = contrastOn(tert),
+          tertiaryContainer = tertContainerDark,
+          onTertiaryContainer = lerp(Color.White, tert, 0.2f),
+          inversePrimary = primLight,
         )
       }
 

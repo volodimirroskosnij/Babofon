@@ -262,7 +262,7 @@ fun MessagesScreen(
         item(key = "role_banner", contentType = "role_banner") {
           Surface(
             onClick = {
-              viewModel.requestDefaultSmsIntent()?.let { runCatching { roleLauncher.launch(it) } }
+              runCatching { roleLauncher.launch(viewModel.requestDefaultSmsIntent()) }
             },
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -399,7 +399,11 @@ fun MessagesScreen(
       confirmButton = {
         TextButton(
           onClick = {
-            viewModel.deleteThreads(ids)
+            viewModel.deleteThreads(ids) { ok ->
+              if (!ok) {
+                onShowMessage(context.getString(R.string.sms_default_role_required))
+              }
+            }
             selectedThreadIds = selectedThreadIds - ids
             pendingDeleteThreadIds = emptySet()
           },

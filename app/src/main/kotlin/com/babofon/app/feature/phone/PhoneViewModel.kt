@@ -20,6 +20,7 @@ import com.babofon.app.data.calllog.CallLogFilter
 import com.babofon.app.data.calllog.CallLogItemUi
 import com.babofon.app.data.calllog.CallLogRepository
 import com.babofon.app.data.contacts.ContactsRepository
+import com.babofon.app.feature.incall.CallNotificationManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +56,7 @@ class PhoneViewModel @Inject constructor(
   private val callLogRepository: CallLogRepository,
   private val simManager: SimManager,
   private val blocklistRepository: BlocklistRepository,
+  private val callNotificationManager: CallNotificationManager,
 ) : ViewModel() {
 
   private val _searchQuery = MutableStateFlow("")
@@ -125,6 +127,8 @@ class PhoneViewModel @Inject constructor(
   fun markMissedCallsAsRead() {
     viewModelScope.launch {
       callLogRepository.markMissedCallsAsRead()
+      callNotificationManager.cancelMissedCallNotification()
+      callNotificationManager.cancelSystemMissedCallsNotification()
     }
   }
 

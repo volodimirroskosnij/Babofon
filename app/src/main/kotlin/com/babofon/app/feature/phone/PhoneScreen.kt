@@ -178,13 +178,6 @@ fun PhoneScreen(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  val toneGenerator = remember {
-    runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 60) }.getOrNull()
-  }
-  DisposableEffect(toneGenerator) {
-    onDispose { toneGenerator?.release() }
-  }
-
   Column(modifier = modifier.fillMaxSize()) {
     if (isSelectionMode) {
       TopAppBar(
@@ -272,7 +265,7 @@ fun PhoneScreen(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 96.dp),
       ) {
-      if (viewModel.searchQuery.isBlank() && uiState.favorites.isNotEmpty()) {
+      if (!isSelectionMode && viewModel.searchQuery.isBlank() && uiState.favorites.isNotEmpty()) {
         item(key = "favorites", contentType = "favorites") {
           FavoritesStrip(
             favorites = uiState.favorites,
@@ -392,6 +385,12 @@ fun PhoneScreen(
   }
 
   if (showDialpad) {
+    val toneGenerator = remember {
+      runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 60) }.getOrNull()
+    }
+    DisposableEffect(toneGenerator) {
+      onDispose { toneGenerator?.release() }
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
       onDismissRequest = { showDialpad = false },
@@ -581,6 +580,7 @@ private fun CallLogRow(
             CallDirection.OUTGOING -> R.drawable.ic_call_made to MaterialTheme.colorScheme.onSurfaceVariant
             CallDirection.MISSED -> R.drawable.ic_call_missed to MaterialTheme.colorScheme.error
             CallDirection.BLOCKED -> R.drawable.ic_block to MaterialTheme.colorScheme.error
+            CallDirection.IGNORED -> R.drawable.ic_notifications_off to MaterialTheme.colorScheme.onSurfaceVariant
           }
           Row(
             modifier = Modifier
@@ -602,6 +602,18 @@ private fun CallLogRow(
               maxLines = 1,
               softWrap = false,
               overflow = TextOverflow.Ellipsis,
+            )
+          }
+          if (entry.direction == CallDirection.IGNORED) {
+            Text(
+              text = "• ${stringResource(R.string.call_status_ignored)}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              softWrap = false,
+              modifier = Modifier
+                .align(Alignment.CenterVertically)
+                .padding(vertical = 1.dp),
             )
           }
           if (entry.durationSeconds > 0L) {
@@ -734,8 +746,13 @@ private fun CallDetailSheetContent(
       }
     }
 
+    val statusExtra = if (entry.direction == CallDirection.IGNORED) {
+      "  •  ${stringResource(R.string.call_status_ignored)}"
+    } else {
+      ""
+    }
     Text(
-      text = "$fullDate  •  ${stringResource(R.string.call_detail_duration)}: ${CallDurationFormatter.formatSeconds(entry.durationSeconds)}",
+      text = "$fullDate  •  ${stringResource(R.string.call_detail_duration)}: ${CallDurationFormatter.formatSeconds(entry.durationSeconds)}$statusExtra",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -8,6 +8,7 @@ import com.babofon.app.data.local.AppDatabase
 import com.babofon.app.data.local.BlockedContactDao
 import com.babofon.app.data.local.ContactCacheDao
 import com.babofon.app.data.local.ContactPhoneDao
+import com.babofon.app.data.local.IgnoredCallHistoryDao
 import com.babofon.app.data.local.SmsSendProgressDao
 import com.babofon.app.data.local.SmsThreadMetaDao
 import dagger.Module
@@ -38,11 +39,19 @@ object DatabaseModule {
     }
   }
 
+  val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+      database.execSQL(
+        "CREATE TABLE IF NOT EXISTS `ignored_call_history` (`call_log_id` INTEGER NOT NULL, `created_at_millis` INTEGER NOT NULL, PRIMARY KEY(`call_log_id`))",
+      )
+    }
+  }
+
   @Provides
   @Singleton
   fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
     Room.databaseBuilder(context, AppDatabase::class.java, "android_fon.db")
-      .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
+      .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
       .build()
 
   @Provides
@@ -59,4 +68,7 @@ object DatabaseModule {
 
   @Provides
   fun provideBlockedContactDao(db: AppDatabase): BlockedContactDao = db.blockedContactDao()
+
+  @Provides
+  fun provideIgnoredCallHistoryDao(db: AppDatabase): IgnoredCallHistoryDao = db.ignoredCallHistoryDao()
 }

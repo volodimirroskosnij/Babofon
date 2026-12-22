@@ -43,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -271,6 +270,39 @@ fun SettingsScreen(
         }
       }
 
+      SectionHeader(stringResource(R.string.settings_calls_section))
+
+      SettingsCard {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { viewModel.setSilentUnknownCallersEnabled(!settings.silentUnknownCallersEnabled) }
+            .padding(vertical = 2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.settings_silent_unknown_title),
+              style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+              text = stringResource(R.string.settings_silent_unknown_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = settings.silentUnknownCallersEnabled,
+            onCheckedChange = viewModel::setSilentUnknownCallersEnabled,
+          )
+        }
+      }
+
       SectionHeader(stringResource(R.string.nav_messages))
 
       SettingsCard {
@@ -435,6 +467,19 @@ fun SettingsScreen(
               softWrap = false,
             )
           }
+          val readyCachedUri = updateState.readyApkUri
+          if (readyCachedUri != null && updateState.availableRelease == null) {
+            Button(
+              onClick = { handleApkInstall(readyCachedUri) },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = stringResource(R.string.github_update_install_btn),
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
           OutlinedButton(
             onClick = viewModel::syncResourcesFromGitHub,
             enabled = !updateState.isSyncingResources,
@@ -513,6 +558,13 @@ fun SettingsScreen(
               text = stringResource(R.string.github_update_unknown_sources_needed),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.primary,
+            )
+          }
+          if (updateState.isError && updateState.statusCode == "ERROR" && !updateState.statusArg.isNullOrBlank()) {
+            Text(
+              text = stringResource(R.string.github_error_prefix, updateState.statusArg.orEmpty()),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
             )
           }
         }

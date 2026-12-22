@@ -24,6 +24,7 @@ import com.babofon.app.core.datastore.UserSettings
 import com.babofon.app.core.permissions.PermissionsManager
 import com.babofon.app.data.updates.GitHubUpdateRepository
 import com.babofon.app.feature.incall.CallController
+import com.babofon.app.feature.incall.CallNotificationManager
 import com.babofon.app.feature.messages.notification.SmsNotificationManager
 import com.babofon.app.navigation.BabofonNavHost
 import com.babofon.app.navigation.MainTab
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
   private var externalSmsLaunch by mutableStateOf<ExternalSmsLaunch?>(null)
   private var externalTab by mutableStateOf<MainTab?>(null)
   private var desiredNewYearLauncherIcon: Boolean? = null
+  private var lastAppliedNewYearLauncherIcon: Boolean? = null
 
   override fun attachBaseContext(newBase: Context) {
     super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
@@ -95,10 +97,14 @@ class MainActivity : ComponentActivity() {
         val settled = settledSettings
         if (settled != null && cacheLoaded) {
           val matchingPack = remotePacks.firstOrNull { it.id == settled.themePackId }
-          desiredNewYearLauncherIcon = when {
+          val target = when {
             settled.themePackId == BuiltinThemeIds.DEFAULT -> false
             matchingPack != null -> matchingPack.usesNewYearLogo
             else -> null
+          }
+          desiredNewYearLauncherIcon = target
+          if (lastAppliedNewYearLauncherIcon == null && target != null) {
+            lastAppliedNewYearLauncherIcon = appLauncherIconManager.isNewYearIconEnabled()
           }
         }
       }
@@ -133,10 +139,15 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
-    if (!isChangingConfigurations && !callController.hasAnyTelecomCalls()) {
-      desiredNewYearLauncherIcon?.let { useNewYear ->
-        appLauncherIconManager.syncLauncherIconAsync(useNewYear)
-      }
+    val desired = desiredNewYearLauncherIcon
+    if (
+      desired != null &&
+      desired != lastAppliedNewYearLauncherIcon &&
+      !isChangingConfigurations &&
+      !callController.hasAnyTelecomCalls()
+    ) {
+      lastAppliedNewYearLauncherIcon = desired
+      appLauncherIconManager.syncLauncherIconAsync(desired)
     }
   }
 
@@ -164,21 +175,36 @@ class MainActivity : ComponentActivity() {
 
   private fun shouldSwitchTabOnIntent(intent: Intent?): Boolean {
     if (intent == null) return false
-    if (intent.getBooleanExtra(SmsNotificationManager.EXTRA_OPEN_MESSAGES_TAB, false)) return true
-    if (intent.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L) > 0L) return true
-    if (!intent.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).isNullOrBlank()) return true
+    if (InternalIntentGuard.isTrusted(intent)) {
+      val hasTrustedExtra = runCatching {
+        intent.getBooleanExtra(CallNotificationManager.EXTRA_OPEN_PHONE_TAB, false) ||
+          intent.getBooleanExtra(SmsNotificationManager.EXTRA_OPEN_MESSAGES_TAB, false) ||
+          intent.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L) > 0L ||
+          !intent.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).isNullOrBlank()
+      }.getOrDefault(false)
+      if (hasTrustedExtra) return true
+    }
     val action = intent.action
     return action == Intent.ACTION_SENDTO || action == Intent.ACTION_VIEW || action == Intent.ACTION_DIAL
   }
 
   private fun resolveInitialTab(intent: Intent?): MainTab {
+    if (intent != null && InternalIntentGuard.isTrusted(intent)) {
+      val trustedTab = runCatching {
+        when {
+          intent.getBooleanExtra(CallNotificationManager.EXTRA_OPEN_PHONE_TAB, false) -> MainTab.PHONE
+          intent.getBooleanExtra(SmsNotificationManager.EXTRA_OPEN_MESSAGES_TAB, false) -> MainTab.MESSAGES
+          intent.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L) > 0L -> MainTab.MESSAGES
+          !intent.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).isNullOrBlank() -> MainTab.MESSAGES
+          else -> null
+        }
+      }.getOrNull()
+      if (trustedTab != null) return trustedTab
+    }
     val action = intent?.action
-    val hasSmsScheme = SmsIntentParser.isSmsScheme(intent?.data?.scheme)
+    val hasSmsScheme = SmsIntentParser.isSmsScheme(runCatching { intent?.data?.scheme }.getOrNull())
     return when {
-      intent?.getBooleanExtra(SmsNotificationManager.EXTRA_OPEN_MESSAGES_TAB, false) == true -> MainTab.MESSAGES
       action == Intent.ACTION_SENDTO || (action == Intent.ACTION_VIEW && hasSmsScheme) -> MainTab.MESSAGES
-      intent?.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L)?.let { it > 0L } == true -> MainTab.MESSAGES
-      !intent?.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).isNullOrBlank() -> MainTab.MESSAGES
       else -> MainTab.PHONE
     }
   }
@@ -186,26 +212,34 @@ class MainActivity : ComponentActivity() {
   private fun extractDialNumber(intent: Intent?): String? {
     val action = intent?.action ?: return null
     if (action != Intent.ACTION_DIAL && action != Intent.ACTION_VIEW) return null
-    val data = intent.data
+    val data = runCatching { intent.data }.getOrNull()
     if (data == null) {
       return if (action == Intent.ACTION_DIAL) "" else null
     }
     if (!data.scheme.equals("tel", ignoreCase = true)) return null
-    return data.schemeSpecificPart?.trim().orEmpty()
+    return data.schemeSpecificPart?.trim()?.take(128).orEmpty()
   }
 
   private fun extractSmsLaunch(intent: Intent?): ExternalSmsLaunch? {
     if (intent == null) return null
-    val extraTid = intent.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L)
-    val extraAddr = intent.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).orEmpty()
-    if (extraTid > 0L || extraAddr.isNotBlank()) {
-      return ExternalSmsLaunch(threadId = extraTid, address = extraAddr)
+    if (InternalIntentGuard.isTrusted(intent)) {
+      val internalLaunch = runCatching {
+        val extraTid = intent.getLongExtra(SmsNotificationManager.EXTRA_OPEN_THREAD_ID, -1L)
+        val extraAddr = intent.getStringExtra(SmsNotificationManager.EXTRA_OPEN_ADDRESS).orEmpty().take(128)
+        if (extraTid > 0L || extraAddr.isNotBlank()) {
+          ExternalSmsLaunch(threadId = extraTid, address = extraAddr)
+        } else {
+          null
+        }
+      }.getOrNull()
+      if (internalLaunch != null) return internalLaunch
     }
     if (intent.action == Intent.ACTION_SENDTO || intent.action == Intent.ACTION_VIEW) {
-      val parsed = SmsIntentParser.parse(intent) ?: return null
-      val address = parsed.recipients.firstOrNull().orEmpty()
-      if (address.isNotBlank() || parsed.body.isNotBlank()) {
-        return ExternalSmsLaunch(threadId = -1L, address = address, body = parsed.body)
+      val parsed = runCatching { SmsIntentParser.parse(intent) }.getOrNull() ?: return null
+      val address = parsed.recipients.firstOrNull().orEmpty().take(128)
+      val body = parsed.body.take(4096)
+      if (address.isNotBlank() || body.isNotBlank()) {
+        return ExternalSmsLaunch(threadId = -1L, address = address, body = body)
       }
     }
     return null

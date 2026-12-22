@@ -67,7 +67,7 @@ class BlocklistViewModel @Inject constructor(
     }
   }
 
-  fun dialerRoleIntent(): Intent? = permissionsManager.createRoleIntent(PermissionsManager.ROLE_DIALER)
+  fun dialerRoleIntent(): Intent = permissionsManager.createRoleOrSwitchIntent(PermissionsManager.ROLE_DIALER)
 
   fun addNumber(number: String) {
     if (number.isBlank()) return

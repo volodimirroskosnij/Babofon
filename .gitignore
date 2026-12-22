@@ -3,6 +3,7 @@
 build/
 app/build/
 app/release/
+dist/
 out/
 local.properties
 .idea/

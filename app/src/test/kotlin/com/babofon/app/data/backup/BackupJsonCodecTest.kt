@@ -61,6 +61,7 @@ class BackupJsonCodecTest {
       snowfallEnabled = true,
       garlandEnabled = false,
       smsComposeWarningEnabled = false,
+      silentUnknownCallersEnabled = true,
     )
     val encoded = BackupJsonCodec.encodeSettings(payload)
     val decoded = BackupJsonCodec.decodeSettings(encoded)
@@ -71,6 +72,7 @@ class BackupJsonCodecTest {
     assertEquals(true, decoded.snowfallEnabled)
     assertEquals(false, decoded.garlandEnabled)
     assertEquals(false, decoded.smsComposeWarningEnabled)
+    assertEquals(true, decoded.silentUnknownCallersEnabled)
 
     val legacyJson = """{"themeMode":"LIGHT","defaultSim":"ASK"}"""
     val legacyDecoded = BackupJsonCodec.decodeSettings(legacyJson)
@@ -80,5 +82,29 @@ class BackupJsonCodecTest {
     assertEquals(true, legacyDecoded.snowfallEnabled)
     assertEquals(true, legacyDecoded.garlandEnabled)
     assertEquals(true, legacyDecoded.smsComposeWarningEnabled)
+    assertEquals(false, legacyDecoded.silentUnknownCallersEnabled)
+  }
+
+  @Test
+  fun decodeCollections_skipsMalformedElementsWithoutDroppingValidEntries() {
+    val smsJson = """
+      [
+        "corrupt-entry",
+        { "address": "+380501234567", "body": "Valid", "date": 1000, "type": 1, "read": 1, "status": -1 }
+      ]
+    """.trimIndent()
+    val sms = BackupJsonCodec.decodeSms(smsJson)
+    assertEquals(1, sms.size)
+    assertEquals("Valid", sms.first().body)
+
+    val callsJson = """
+      [
+        null,
+        { "number": "+380501234567", "presentation": 1, "date": 2000, "duration": 15, "type": 2 }
+      ]
+    """.trimIndent()
+    val calls = BackupJsonCodec.decodeCalls(callsJson)
+    assertEquals(1, calls.size)
+    assertEquals(15L, calls.first().duration)
   }
 }

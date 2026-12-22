@@ -45,7 +45,6 @@ data class PhoneEntry(
   val label: PhoneLabel = PhoneLabel.MOBILE,
   val customLabel: String? = null,
   val id: Long = ContactEntryIds.next(),
-  val dataId: Long? = null,
   val androidType: Int? = null,
 )
 
@@ -55,7 +54,6 @@ data class EmailEntry(
   val label: EmailLabel = EmailLabel.PERSONAL,
   val customLabel: String? = null,
   val id: Long = ContactEntryIds.next(),
-  val dataId: Long? = null,
   val androidType: Int? = null,
 )
 

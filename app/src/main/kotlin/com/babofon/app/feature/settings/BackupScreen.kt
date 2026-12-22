@@ -1,6 +1,5 @@
 package com.babofon.app.feature.settings
 
-import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,12 +46,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.babofon.app.R
+import com.babofon.app.core.common.findActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,18 +71,27 @@ fun BackupScreen(
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   var pendingRestoreUriString by rememberSaveable { mutableStateOf<String?>(null) }
+  var showExportPasswordDialog by remember { mutableStateOf(false) }
+  // Non-secret flag persisted across process death so encrypted export never silently downgrades.
+  var pendingExportRequiresEncryption by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(uiState.restoreSummary?.localeNeedsRecreate) {
     if (uiState.restoreSummary?.localeNeedsRecreate == true) {
       viewModel.consumeLocaleRecreate()
-      (context as? Activity)?.recreate()
+      context.findActivity()?.recreate()
     }
   }
 
   val createBackupLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/zip"),
   ) { uri ->
-    if (uri != null) viewModel.exportBackup(uri)
+    val requiresEnc = pendingExportRequiresEncryption
+    pendingExportRequiresEncryption = false
+    if (uri != null) {
+      viewModel.exportBackup(uri, requireEncryption = requiresEnc)
+    } else {
+      viewModel.clearStagedExportPassword()
+    }
   }
 
   val openBackupLauncher = rememberLauncherForActivityResult(
@@ -131,10 +147,23 @@ fun BackupScreen(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = stringResource(R.string.backup_unencrypted_note),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(12.dp),
+        )
+      }
+
       if (!uiState.isDefaultSms) {
         Surface(
           onClick = {
-            viewModel.smsRoleIntent()?.let { runCatching { roleLauncher.launch(it) } }
+            runCatching { roleLauncher.launch(viewModel.smsRoleIntent()) }
           },
           shape = RoundedCornerShape(12.dp),
           color = MaterialTheme.colorScheme.secondaryContainer,
@@ -150,10 +179,7 @@ fun BackupScreen(
       }
 
       Button(
-        onClick = {
-          val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
-          runCatching { createBackupLauncher.launch("backup_$stamp.zip") }
-        },
+        onClick = { showExportPasswordDialog = true },
         enabled = !uiState.isBusy,
         modifier = Modifier
           .fillMaxWidth()
@@ -199,9 +225,10 @@ fun BackupScreen(
           color = MaterialTheme.colorScheme.primaryContainer,
           modifier = Modifier.fillMaxWidth(),
         ) {
+          val msgRes = if (s.isEncrypted) R.string.backup_export_encrypted_done else R.string.backup_export_done
           Text(
             text = stringResource(
-              R.string.backup_export_done,
+              msgRes,
               s.contactsCount,
               s.smsCount,
               s.callsCount,
@@ -236,6 +263,21 @@ fun BackupScreen(
         }
       }
 
+      if (uiState.exportPasswordInterrupted) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.errorContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = stringResource(R.string.backup_password_interrupted),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.padding(14.dp),
+          )
+        }
+      }
+
       uiState.errorMessage?.let { err ->
         val displayErr = err.ifBlank { stringResource(R.string.backup_error_unknown) }
         Surface(
@@ -252,6 +294,25 @@ fun BackupScreen(
         }
       }
     }
+  }
+
+  if (showExportPasswordDialog) {
+    ExportPasswordDialog(
+      onDismiss = { showExportPasswordDialog = false },
+      onProceed = { chosenPassword ->
+        showExportPasswordDialog = false
+        val encrypt = chosenPassword != null && chosenPassword.isNotEmpty()
+        viewModel.stageExportPassword(if (encrypt) chosenPassword else null)
+        chosenPassword?.fill('\u0000')
+        pendingExportRequiresEncryption = encrypt
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date())
+        val filename = if (encrypt) "backup_${stamp}_enc.zip" else "backup_$stamp.zip"
+        runCatching { createBackupLauncher.launch(filename) }.onFailure {
+          pendingExportRequiresEncryption = false
+          viewModel.clearStagedExportPassword()
+        }
+      },
+    )
   }
 
   pendingRestoreUriString?.let { uriStr ->
@@ -277,4 +338,204 @@ fun BackupScreen(
       },
     )
   }
+
+  uiState.needsRestorePasswordUri?.let { protectedUri ->
+    RestorePasswordDialog(
+      isBusy = uiState.isBusy,
+      hasError = uiState.restorePasswordError,
+      onPasswordEdited = viewModel::clearRestorePasswordError,
+      onDismiss = viewModel::dismissRestorePasswordPrompt,
+      onConfirm = { enteredPassword ->
+        viewModel.restoreBackup(protectedUri, enteredPassword)
+      },
+    )
+  }
+}
+
+@Composable
+private fun ExportPasswordDialog(
+  onDismiss: () -> Unit,
+  onProceed: (CharArray?) -> Unit,
+) {
+  var password by remember { mutableStateOf("") }
+  var confirmPassword by remember { mutableStateOf("") }
+  var showPassword by remember { mutableStateOf(false) }
+  var validationErrorRes by remember { mutableStateOf<Int?>(null) }
+  val visual = if (showPassword) VisualTransformation.None else PasswordVisualTransformation()
+  val passwordKeyboardOptions = remember {
+    KeyboardOptions(
+      keyboardType = KeyboardType.Password,
+      autoCorrect = false,
+      capitalization = KeyboardCapitalization.None,
+    )
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.backup_password_export_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = stringResource(R.string.backup_password_export_body),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = password,
+          onValueChange = {
+            password = it
+            validationErrorRes = null
+          },
+          label = { Text(stringResource(R.string.backup_password_hint)) },
+          singleLine = true,
+          visualTransformation = visual,
+          keyboardOptions = passwordKeyboardOptions,
+          trailingIcon = {
+            TextButton(onClick = { showPassword = !showPassword }) {
+              Text(
+                stringResource(
+                  if (showPassword) R.string.backup_password_hide else R.string.backup_password_show,
+                ),
+              )
+            }
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (password.isNotEmpty()) {
+          OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = {
+              confirmPassword = it
+              validationErrorRes = null
+            },
+            label = { Text(stringResource(R.string.backup_password_confirm_hint)) },
+            singleLine = true,
+            visualTransformation = visual,
+            keyboardOptions = passwordKeyboardOptions,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        validationErrorRes?.let { errRes ->
+          Text(
+            text = stringResource(errRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = {
+          when {
+            password.isEmpty() -> onProceed(null)
+            password.length < 8 -> validationErrorRes = R.string.backup_password_too_short
+            password != confirmPassword -> validationErrorRes = R.string.backup_password_mismatch
+            else -> onProceed(password.toCharArray())
+          }
+        },
+      ) {
+        Text(
+          stringResource(
+            if (password.isEmpty()) R.string.backup_export_without_password else R.string.backup_export_with_password,
+          ),
+        )
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.contact_cancel))
+      }
+    },
+  )
+}
+
+@Composable
+private fun RestorePasswordDialog(
+  isBusy: Boolean,
+  hasError: Boolean,
+  onPasswordEdited: () -> Unit,
+  onDismiss: () -> Unit,
+  onConfirm: (CharArray) -> Unit,
+) {
+  var password by remember { mutableStateOf("") }
+  var showPassword by remember { mutableStateOf(false) }
+  val visual = if (showPassword) VisualTransformation.None else PasswordVisualTransformation()
+  val passwordKeyboardOptions = remember {
+    KeyboardOptions(
+      keyboardType = KeyboardType.Password,
+      autoCorrect = false,
+      capitalization = KeyboardCapitalization.None,
+    )
+  }
+
+  AlertDialog(
+    onDismissRequest = { if (!isBusy) onDismiss() },
+    title = { Text(stringResource(R.string.backup_password_restore_title)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = stringResource(R.string.backup_password_restore_body),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = password,
+          onValueChange = {
+            password = it
+            if (hasError) onPasswordEdited()
+          },
+          enabled = !isBusy,
+          label = { Text(stringResource(R.string.backup_password_restore_hint)) },
+          singleLine = true,
+          isError = hasError,
+          visualTransformation = visual,
+          keyboardOptions = passwordKeyboardOptions,
+          trailingIcon = {
+            TextButton(enabled = !isBusy, onClick = { showPassword = !showPassword }) {
+              Text(
+                stringResource(
+                  if (showPassword) R.string.backup_password_hide else R.string.backup_password_show,
+                ),
+              )
+            }
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (isBusy) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(
+              text = stringResource(R.string.backup_restoring),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        if (hasError) {
+          Text(
+            text = stringResource(R.string.backup_password_wrong),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        enabled = password.isNotEmpty() && !isBusy,
+        onClick = { onConfirm(password.toCharArray()) },
+      ) {
+        Text(stringResource(R.string.backup_restore_btn))
+      }
+    },
+    dismissButton = {
+      TextButton(enabled = !isBusy, onClick = onDismiss) {
+        Text(stringResource(R.string.contact_cancel))
+      }
+    },
+  )
 }

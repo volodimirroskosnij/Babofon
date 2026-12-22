@@ -12,6 +12,7 @@ import com.babofon.app.core.model.AppLanguage
 import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.permissions.PermissionOverviewState
 import com.babofon.app.core.permissions.PermissionsManager
+import com.babofon.app.data.blocklist.BlocklistRepository
 import com.babofon.app.data.updates.ApkDownloadResult
 import com.babofon.app.data.updates.DEFAULT_GITHUB_REPO
 import com.babofon.app.data.updates.DEFAULT_GITHUB_URL
@@ -35,7 +36,7 @@ import javax.inject.Inject
 
 @Immutable
 data class SettingsUpdateUiState(
-  val installedVersion: String = "0.3.0",
+  val installedVersion: String = "0.4.0",
   val isCheckingRelease: Boolean = false,
   val isSyncingResources: Boolean = false,
   val isDownloadingApk: Boolean = false,
@@ -55,6 +56,7 @@ class SettingsViewModel @Inject constructor(
   private val preferences: AppPreferences,
   private val permissionsManager: PermissionsManager,
   private val gitHubUpdateRepository: GitHubUpdateRepository,
+  private val blocklistRepository: BlocklistRepository,
 ) : ViewModel() {
 
   val userSettings: StateFlow<UserSettings> = preferences.settingsFlow.stateIn(
@@ -82,12 +84,21 @@ class SettingsViewModel @Inject constructor(
 
   fun refreshSystemStatus() {
     viewModelScope.launch {
-      _permissions.value = permissionsManager.snapshotAsync()
+      val permSnapshot = permissionsManager.snapshotAsync()
+      _permissions.value = permSnapshot
+      if (permSnapshot.isDefaultDialer || permSnapshot.isDefaultSms) {
+        blocklistRepository.ensureKeysObserverStarted()
+      }
       val (lang, isUk) = withContext(Dispatchers.IO) {
         appLocaleManager.readCurrentLanguage() to appLocaleManager.isUkrainianActive()
       }
+      val cachedReadyApk = if (_updateState.value.readyApkUri == null && !_updateState.value.isDownloadingApk) {
+        gitHubUpdateRepository.findVerifiedCachedApkUri()
+      } else {
+        _updateState.value.readyApkUri
+      }
       _currentLanguage.value = lang
-      _updateState.update { it.copy(isUkrainian = isUk) }
+      _updateState.update { it.copy(isUkrainian = isUk, readyApkUri = cachedReadyApk) }
     }
   }
 
@@ -101,6 +112,10 @@ class SettingsViewModel @Inject constructor(
 
   fun setSmsComposeWarningEnabled(enabled: Boolean) {
     viewModelScope.launch { preferences.setSmsComposeWarningEnabled(enabled) }
+  }
+
+  fun setSilentUnknownCallersEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferences.setSilentUnknownCallersEnabled(enabled) }
   }
 
   fun setLanguage(language: AppLanguage, onNeedRecreate: () -> Unit = {}) {

@@ -10,6 +10,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -250,20 +255,20 @@ object ContactPhotoLoader {
 
   fun getCachedHighRes(uri: String): ImageBitmap? = highResCache.get(uri)?.imageBitmap
 
-  var cacheVersion by mutableStateOf(0)
-    private set
+  private val _cacheVersion = MutableStateFlow(0)
+  val cacheVersionFlow: StateFlow<Int> = _cacheVersion.asStateFlow()
 
   fun invalidate(uri: String?) {
     if (uri.isNullOrBlank()) return
     cache.remove(uri)
     highResCache.remove(uri)
-    cacheVersion++
+    _cacheVersion.update { it + 1 }
   }
 
   fun clear() {
     cache.evictAll()
     highResCache.evictAll()
-    cacheVersion++
+    _cacheVersion.update { it + 1 }
   }
 
   suspend fun load(context: Context, uriString: String): ImageBitmap? =
@@ -291,7 +296,7 @@ object ContactPhotoLoader {
 
     val appContext = context.applicationContext
     val job = loaderScope.async(start = CoroutineStart.LAZY) {
-      val versionAtStart = cacheVersion
+      val versionAtStart = _cacheVersion.value
       try {
         val parsedUri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@async null
         val bitmap = AppBitmapCompat.decodeSampledBitmap(
@@ -300,7 +305,7 @@ object ContactPhotoLoader {
           maxDimPx = targetMaxDimPx,
         ) ?: return@async null
         val imageBitmap = bitmap.asImageBitmap()
-        if (cacheVersion == versionAtStart) {
+        if (_cacheVersion.value == versionAtStart) {
           targetCache.put(uriString, CachedPhoto(imageBitmap, bitmap.allocationByteCount.coerceAtLeast(1)))
         }
         imageBitmap
@@ -328,7 +333,7 @@ fun ContactAvatar(
   size: Dp = 44.dp,
 ) {
   val context = LocalContext.current
-  val photoVersion = ContactPhotoLoader.cacheVersion
+  val photoVersion by ContactPhotoLoader.cacheVersionFlow.collectAsStateWithLifecycle()
   val cachedBitmap = remember(photoUri, photoVersion) {
     photoUri?.takeIf { it.isNotBlank() }?.let(ContactPhotoLoader::getCached)
   }
@@ -389,7 +394,7 @@ fun EnlargedContactPhotoBanner(
   shape: Shape = RoundedCornerShape(24.dp),
 ) {
   val context = LocalContext.current
-  val photoVersion = ContactPhotoLoader.cacheVersion
+  val photoVersion by ContactPhotoLoader.cacheVersionFlow.collectAsStateWithLifecycle()
   val cachedHighRes = remember(photoUri, photoVersion) {
     photoUri?.takeIf { it.isNotBlank() }?.let { uri ->
       ContactPhotoLoader.getCachedHighRes(uri) ?: ContactPhotoLoader.getCached(uri)

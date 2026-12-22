@@ -5,6 +5,7 @@ import android.app.LocaleManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import android.os.StrictMode
@@ -92,6 +93,13 @@ class AppLocaleManager @Inject constructor(
     }.apply()
     if (language.tag != null) {
       Locale.setDefault(Locale.forLanguageTag(language.tag))
+    } else {
+      val systemLocale = runCatching {
+        Resources.getSystem().configuration.locales.takeIf { !it.isEmpty }?.get(0)
+      }.getOrNull()
+      if (systemLocale != null) {
+        Locale.setDefault(systemLocale)
+      }
     }
     return true
   }

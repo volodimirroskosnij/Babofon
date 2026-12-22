@@ -188,3 +188,21 @@ interface BlockedContactDao {
     }
   }
 }
+
+@Dao
+interface IgnoredCallHistoryDao {
+  @Query("SELECT call_log_id FROM ignored_call_history")
+  fun observeAllIds(): Flow<List<Long>>
+
+  @Query("SELECT call_log_id FROM ignored_call_history")
+  suspend fun getAllIds(): List<Long>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(items: List<IgnoredCallHistoryEntity>)
+
+  @Query("DELETE FROM ignored_call_history WHERE call_log_id IN (:ids)")
+  suspend fun deleteByIds(ids: List<Long>)
+
+  @Query("DELETE FROM ignored_call_history WHERE created_at_millis < :cutoffMillis")
+  suspend fun deleteOlderThan(cutoffMillis: Long)
+}

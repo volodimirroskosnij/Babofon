@@ -77,6 +77,9 @@
     <string name="lang_uk">Українська</string>
     <string name="settings_sim_section">Dual SIM</string>
     <string name="settings_default_sim">Default SIM</string>
+    <string name="settings_calls_section">Calls</string>
+    <string name="settings_silent_unknown_title">Silent mode for unknown callers</string>
+    <string name="settings_silent_unknown_desc">Automatically ignore calls from non-contacts and private numbers (no sound, flash, or missed alerts)</string>
     <string name="settings_roles_section">System Roles &amp; Permissions</string>
     <string name="settings_diagnostics">Blocklist &amp; Backup</string>
 
@@ -131,6 +134,7 @@
     <string name="call_status_holding">On hold</string>
     <string name="call_status_disconnecting">Ending…</string>
     <string name="call_status_disconnected">Call ended</string>
+    <string name="call_status_ignored">Ignored</string>
     <string name="call_status_select_sim">Select SIM</string>
     <string name="call_action_answer">Answer</string>
     <string name="call_action_ignore">Ignore</string>
@@ -165,8 +169,14 @@
     <string name="call_detail_delete">Delete from history</string>
     <string name="notif_channel_incoming">Incoming calls</string>
     <string name="notif_channel_ongoing">Ongoing calls</string>
+    <string name="notif_channel_missed">Missed calls</string>
     <string name="notif_incoming_call">Incoming call</string>
     <string name="notif_ongoing_call">Call in progress</string>
+    <string name="notif_missed_call_title">Missed call</string>
+    <plurals name="notif_missed_calls_title">
+        <item quantity="one">%1$d missed call</item>
+        <item quantity="other">%1$d missed calls</item>
+    </plurals>
 
     <!-- SMS Messages -->
     <string name="sms_tab_all">All</string>
@@ -275,8 +285,25 @@
     <string name="backup_exporting">Creating backup…</string>
     <string name="backup_restoring">Restoring backup…</string>
     <string name="backup_export_done">Backup saved — Contacts: %1$d, SMS: %2$d, calls: %3$d, blocked: %4$d.</string>
+    <string name="backup_export_encrypted_done">Encrypted backup saved (AES-256) — Contacts: %1$d, SMS: %2$d, calls: %3$d, blocked: %4$d.</string>
     <string name="backup_restore_done">Restored — Contacts: +%1$d, SMS: +%2$d, calls: +%3$d, blocked: +%4$d (duplicates skipped: %5$d).</string>
     <string name="backup_sms_role_note">Note: SMS restore requires Default SMS role.</string>
+    <string name="backup_unencrypted_note">You can protect backups with a password (AES-256-GCM) during export. Without a password, the .zip file is stored unencrypted.</string>
+    <string name="backup_password_export_title">Protect backup with a password?</string>
+    <string name="backup_password_export_body">Enter a password to encrypt the backup with AES-256, or leave blank to create a regular .zip file. Remember your password — it cannot be recovered.</string>
+    <string name="backup_password_hint">Password (optional)</string>
+    <string name="backup_password_restore_hint">Password</string>
+    <string name="backup_password_confirm_hint">Confirm password</string>
+    <string name="backup_password_show">Show</string>
+    <string name="backup_password_hide">Hide</string>
+    <string name="backup_password_too_short">Password must be at least 8 characters.</string>
+    <string name="backup_password_mismatch">Passwords do not match.</string>
+    <string name="backup_password_interrupted">Encrypted export was interrupted before saving. Please try again and re-enter your password.</string>
+    <string name="backup_export_without_password">Without password</string>
+    <string name="backup_export_with_password">Encrypt &amp; save</string>
+    <string name="backup_password_restore_title">Encrypted backup</string>
+    <string name="backup_password_restore_body">Enter the password that was used to protect this backup file.</string>
+    <string name="backup_password_wrong">Wrong password or corrupted backup file.</string>
     <string name="backup_error">Backup operation failed: %1$s</string>
     <string name="backup_error_unknown">Unknown backup error</string>
 
@@ -318,7 +345,7 @@
     <string name="app_whats_new_title">What\'s new in v%1$s</string>
     <string name="whats_new_ok">Got it</string>
     <string name="github_update_confirm_message">Version v%1$s is ready to download and install.</string>
-    <string name="app_whats_new_fallback">• Fixed incoming call Ignore and dual-call notification handling\n• Added safer APK/theme updates and direct upgrade preservation\n• Fixed call log paging, SMS sending, and UI stability</string>
+    <string name="app_whats_new_fallback">• Ignoring a call now turns off camera flashlight blinking, suppresses missed-call notifications, and marks the call as Ignored in history\n• Added Silent mode for unknown callers and optional AES-256-GCM password encryption for backups\n• Hardened APK updates, backup security, and CI/CD, and fixed call, SMS, and contact bugs</string>
     <string name="github_update_available">Update available: v%1$s</string>
     <string name="github_update_dialog_title">Update v%1$s</string>
     <string name="github_update_download_btn">Download &amp; Install</string>

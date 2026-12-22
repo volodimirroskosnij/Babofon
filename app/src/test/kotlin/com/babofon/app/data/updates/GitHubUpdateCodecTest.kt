@@ -102,6 +102,26 @@ class GitHubUpdateCodecTest {
   }
 
   @Test
+  fun isAllowedGitHubUrl_blocksHostParserBypassVectors() {
+    assertTrue(GitHubUpdateCodec.isAllowedGitHubUrl("https://github.com/volodimirroskosnij/Babofon/releases/download/v0.3.0/babofon-v0.3.0.apk"))
+    assertTrue(GitHubUpdateCodec.isAllowedGitHubUrl("https://api.github.com/repos/volodimirroskosnij/Babofon/releases/latest"))
+    assertTrue(GitHubUpdateCodec.isAllowedGitHubUrl("https://raw.githubusercontent.com/volodimirroskosnij/Babofon/main/themes/manifest.json?cb=123"))
+    assertTrue(GitHubUpdateCodec.isAllowedGitHubUrl("https://release-assets.githubusercontent.com/github-production-release-asset/123"))
+    assertTrue(GitHubUpdateCodec.isAllowedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset-2e65be/123"))
+
+    // Bypass vectors that naive string slicing failed to block
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://github.com:443@evil.example/app.apk"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://github.com:x@evil.example/app.apk"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://github.com@evil.example/app.apk"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://evil.example?.githubusercontent.com"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://evil.example#.githubusercontent.com"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://evil.example/.githubusercontent.com"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://notgithub.com/app.apk"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("http://github.com/app.apk"))
+    assertFalse(GitHubUpdateCodec.isAllowedGitHubUrl("https://github.com:8443/app.apk"))
+  }
+
+  @Test
   fun repoValidationAndShaExtraction_workCorrectly() {
     assertTrue(GitHubUpdateCodec.isValidRepoSlug(DEFAULT_GITHUB_REPO))
     assertEquals("https://github.com/$DEFAULT_GITHUB_REPO", DEFAULT_GITHUB_URL)

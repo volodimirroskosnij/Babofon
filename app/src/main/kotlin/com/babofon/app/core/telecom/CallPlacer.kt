@@ -109,11 +109,29 @@ class CallPlacer @Inject constructor(
   }
 
   private fun dialViaSystemFallback(number: String): CallPlacementResult = runCatching {
-    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).apply {
+    val dialUri = Uri.fromParts("tel", number, null)
+    val baseIntent = Intent(Intent.ACTION_DIAL, dialUri).apply {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    context.startActivity(dialIntent)
-    CallPlacementResult.Placed
+    val externalHandler = runCatching {
+      @Suppress("DEPRECATION")
+      context.packageManager.queryIntentActivities(baseIntent, 0)
+        .firstOrNull { it.activityInfo?.packageName != context.packageName }
+    }.getOrNull()
+    if (externalHandler != null) {
+      baseIntent.setClassName(
+        externalHandler.activityInfo.packageName,
+        externalHandler.activityInfo.name,
+      )
+      context.startActivity(baseIntent)
+      CallPlacementResult.Placed
+    } else {
+      val emergencyIntent = Intent("com.android.phone.EmergencyDialer.DIAL", dialUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(emergencyIntent)
+      CallPlacementResult.Placed
+    }
   }.getOrElse { err ->
     CallPlacementResult.Failed(err.message ?: context.getString(R.string.call_error_failed))
   }
