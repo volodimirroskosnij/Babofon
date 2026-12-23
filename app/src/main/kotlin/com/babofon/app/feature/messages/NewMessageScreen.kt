@@ -2,7 +2,6 @@ package com.babofon.app.feature.messages
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -36,7 +35,7 @@ import com.babofon.app.R
 import com.babofon.app.core.designsystem.ContactAvatar
 import com.babofon.app.core.designsystem.pagedRefreshStateItems
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewMessageScreen(
   onBackClick: () -> Unit,

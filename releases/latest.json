@@ -1,0 +1,16 @@
+{
+  "tag_name": "v0.5.0",
+  "body": "• Додано «Редактор інтерфейсу» для екрана вхідного дзвінка: перетягування кнопок, зміна розміру й кольорів, пресети та приховування кнопки ігнорування\n• Покращено приглушення спалаху на Android 15 (швидший потік + опційне блокування через Камеру) та захист активного дзвінка на Android 16 (попередження про кнопку живлення)\n• Оновлено прокручуване вікно «Що нового», додано розділ «Діагностика» та швидку перевірку оновлень без лімітів GitHub API\n• Оптимізовано проєкт (Kotlin 2.1, Android 15 / API 35, Room v8, модульна структура) та виправлено знайдені баги",
+  "assets": [
+    {
+      "name": "babofon-v0.5.0.apk",
+      "size": 2494424,
+      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.0/babofon-v0.5.0.apk"
+    },
+    {
+      "name": "babofon-v0.5.0.apk.sha256",
+      "size": 85,
+      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.0/babofon-v0.5.0.apk.sha256"
+    }
+  ]
+}

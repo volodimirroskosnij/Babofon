@@ -361,7 +361,7 @@
     <string name="app_whats_new_title">Що нового у v%1$s</string>
     <string name="whats_new_ok">Зрозуміло</string>
     <string name="github_update_confirm_message">Нова версія v%1$s готова до завантаження й встановлення.</string>
-    <string name="app_whats_new_fallback">• При ігноруванні дзвінка вимикається спалах ліхтарика, не приходить сповіщення про пропущений, а в історії з\'являється позначка «Проігноровано»\n• Додано тихий режим для незнайомих номерів та опційне шифрування резервних копій паролем (AES-256-GCM)\n• Посилено безпеку оновлень APK, резервних копій, CI/CD та виправлено баги дзвінків, SMS і контактів</string>
+    <string name="app_whats_new_fallback">• Додано «Редактор інтерфейсу» для екрана вхідного дзвінка: перетягування кнопок, зміна розміру й кольорів, пресети та приховування кнопки ігнорування\n• Покращено приглушення спалаху на Android 15 (швидший потік + опційне блокування через Камеру) та захист активного дзвінка на Android 16 (попередження про кнопку живлення)\n• Оновлено прокручуване вікно «Що нового», додано розділ «Діагностика» та швидку перевірку оновлень без лімітів GitHub API\n• Оптимізовано проєкт (Kotlin 2.1, Android 15 / API 35, Room v8, модульна структура) та виправлено знайдені баги</string>
     <string name="github_update_available">Доступне оновлення: v%1$s</string>
     <string name="github_update_dialog_title">Оновлення v%1$s</string>
     <string name="github_update_download_btn">Завантажити й встановити</string>
@@ -370,4 +370,41 @@
     <string name="github_update_unknown_sources_needed">Дозвольте встановлення оновлень для цього додатку в налаштуваннях Android і натисніть «Встановити APK» ще раз.</string>
     <string name="github_update_no_apk">У цьому релізі GitHub немає вкладеного файлу .apk.</string>
     <string name="github_error_prefix">Помилка GitHub: %1$s</string>
+
+    <!-- Редактор інтерфейсу та параметри дзвінків -->
+    <string name="interface_editor_title">Редактор інтерфейсу</string>
+    <string name="interface_editor_entry_desc">Перетягування, розмір і кольори кнопок на екранах додатку</string>
+    <string name="interface_editor_hub_subtitle">Оберіть екран, щоб налаштувати розташування, розмір і кольори кнопок під себе.</string>
+    <string name="interface_editor_available_screens">Доступні для зміни екрани</string>
+    <string name="interface_editor_incoming_call_title">Екран вхідного дзвінка</string>
+    <string name="interface_editor_incoming_call_desc">Позиція, розмір, кольори, підписи та видимість кнопки «Ігнорувати»</string>
+    <string name="interface_editor_future_note">У майбутніх оновленнях сюди додаватимуться й інші екрани, а ваші налаштування збережуться.</string>
+    <string name="interface_editor_sample_caller">Олена</string>
+    <string name="interface_editor_drag_hint">Тягніть кнопки в будь-яке місце екрана • Натисніть на кнопку для розміру й кольору</string>
+    <string name="interface_editor_style_btn">Стиль</string>
+    <string name="interface_editor_presets_btn">Шаблони</string>
+    <string name="interface_editor_presets_title">Швидкі шаблони</string>
+    <string name="interface_editor_preset_answer_left">Прийняти зліва</string>
+    <string name="interface_editor_preset_decline_left">Відхилити зліва</string>
+    <string name="interface_editor_preset_large">Великі кнопки</string>
+    <string name="interface_editor_preset_vertical">Вертикально</string>
+    <string name="interface_editor_selected_btn">Кнопка: %1$s</string>
+    <string name="interface_editor_size_label">Розмір</string>
+    <string name="interface_editor_color_label">Колір</string>
+    <string name="interface_editor_custom_color">Свій колір</string>
+    <string name="interface_editor_hide_custom_color">Сховати палітру</string>
+    <string name="interface_editor_brightness_label">Яскравість</string>
+    <string name="interface_editor_show_labels">Показувати підписи під кнопками</string>
+    <string name="interface_editor_show_ignore_btn">Показувати кнопку «Ігнорувати»</string>
+    <string name="settings_camera_flash_block_title">Повне блокування ліхтарика при ігнорі</string>
+    <string name="settings_camera_flash_block_desc">Тимчасово займає задню камеру без зйомки на час ігнорованого дзвінка, щоб повністю прибрати спалахи на Android 14–15. Потрібен дозвіл на камеру.</string>
+    <string name="settings_power_ends_call_warning_title">Увімкнено скидання дзвінка кнопкою живлення</string>
+    <string name="settings_power_ends_call_warning_desc">У системних налаштуваннях Android увімкнено опцію «Кнопка живлення завершує виклик», через яку активний дзвінок скидається при блокуванні екрана. Вимкніть її в Спеціальних можливостях.</string>
+    <string name="settings_power_ends_call_open_btn">Відкрити Спеціальні можливості</string>
+    <string name="settings_diagnostics_section">Діагностика</string>
+    <string name="settings_diagnostics_desc">Технічний звіт про пристрій, версію Android, ролі, дозволи та налаштування дзвінків — без жодних номерів, контактів і SMS.</string>
+    <string name="settings_diagnostics_copy_btn">Скопіювати</string>
+    <string name="settings_diagnostics_share_btn">Поділитися</string>
+    <string name="settings_diagnostics_copied">Діагностику скопійовано в буфер обміну.</string>
+    <string name="settings_diagnostics_share_title">Діагностика Babofon</string>
 </resources>

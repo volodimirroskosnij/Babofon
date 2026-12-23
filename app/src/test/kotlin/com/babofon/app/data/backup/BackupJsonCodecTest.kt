@@ -62,6 +62,8 @@ class BackupJsonCodecTest {
       garlandEnabled = false,
       smsComposeWarningEnabled = false,
       silentUnknownCallersEnabled = true,
+      cameraFlashBlockEnabled = true,
+      screenLayoutsJson = """{"version":1,"incomingCall":{"showLabels":false}}""",
     )
     val encoded = BackupJsonCodec.encodeSettings(payload)
     val decoded = BackupJsonCodec.decodeSettings(encoded)
@@ -73,6 +75,8 @@ class BackupJsonCodecTest {
     assertEquals(false, decoded.garlandEnabled)
     assertEquals(false, decoded.smsComposeWarningEnabled)
     assertEquals(true, decoded.silentUnknownCallersEnabled)
+    assertEquals(true, decoded.cameraFlashBlockEnabled)
+    assertEquals("""{"version":1,"incomingCall":{"showLabels":false}}""", decoded.screenLayoutsJson)
 
     val legacyJson = """{"themeMode":"LIGHT","defaultSim":"ASK"}"""
     val legacyDecoded = BackupJsonCodec.decodeSettings(legacyJson)
@@ -83,6 +87,8 @@ class BackupJsonCodecTest {
     assertEquals(true, legacyDecoded.garlandEnabled)
     assertEquals(true, legacyDecoded.smsComposeWarningEnabled)
     assertEquals(false, legacyDecoded.silentUnknownCallersEnabled)
+    assertEquals(false, legacyDecoded.cameraFlashBlockEnabled)
+    assertNull(legacyDecoded.screenLayoutsJson)
   }
 
   @Test

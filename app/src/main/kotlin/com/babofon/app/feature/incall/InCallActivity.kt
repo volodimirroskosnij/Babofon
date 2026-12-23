@@ -12,10 +12,10 @@ import android.telecom.CallAudioState
 import android.telecom.TelecomManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.annotation.DrawableRes
-import androidx.compose.foundation.clickable
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,20 +34,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +53,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -63,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.babofon.app.R
 import com.babofon.app.core.common.AppLocaleManager
@@ -73,7 +69,9 @@ import com.babofon.app.core.designsystem.ContactAvatar
 import com.babofon.app.core.designsystem.EnlargedContactPhotoBanner
 import com.babofon.app.core.designsystem.SimBadge
 import com.babofon.app.core.model.ThemeMode
+import com.babofon.app.data.editor.ScreenLayoutRepository
 import com.babofon.app.data.updates.GitHubUpdateRepository
+import com.babofon.app.ui.editor.IncomingCallLayoutConfig
 import com.babofon.app.ui.theme.BabofonBrandLogo
 import com.babofon.app.ui.theme.BabofonTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -94,6 +92,7 @@ class InCallActivity : ComponentActivity() {
 
   @Inject lateinit var callController: CallController
   @Inject lateinit var appPreferences: AppPreferences
+  @Inject lateinit var screenLayoutRepository: ScreenLayoutRepository
   @Inject lateinit var gitHubUpdateRepository: GitHubUpdateRepository
 
   private var proximityWakeLock: PowerManager.WakeLock? = null
@@ -117,9 +116,10 @@ class InCallActivity : ComponentActivity() {
           WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
       )
     }
-    WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.statusBarColor = Color.TRANSPARENT
-    window.navigationBarColor = Color.TRANSPARENT
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+    )
 
     val powerManager = getSystemService(PowerManager::class.java)
     if (powerManager != null && powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
@@ -132,6 +132,7 @@ class InCallActivity : ComponentActivity() {
     setContent {
       val uiState by callController.uiState.collectAsStateWithLifecycle()
       val settledSettings by appPreferences.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
+      val incomingCallLayout by screenLayoutRepository.incomingCallLayoutState.collectAsStateWithLifecycle()
       val remotePacks by gitHubUpdateRepository.remoteThemePacks.collectAsStateWithLifecycle()
 
       val initialDismissSeq = remember { uiState.dismissUiSeq }
@@ -185,6 +186,7 @@ class InCallActivity : ComponentActivity() {
           uiState = uiState,
           suppressedEndScreen = suppressedEndScreen || (uiState.calls.isEmpty() && uiState.dismissUiSeq > initialDismissSeq),
           enlargedContactPhoto = settings.enlargedContactPhoto,
+          incomingCallLayout = incomingCallLayout,
           initialShowKeypad = requestedShowDialpad,
           onDialpadHandled = { requestedShowDialpad = false },
           onAnswer = callController::answerRingingCall,
@@ -290,6 +292,7 @@ private fun InCallScreen(
   uiState: InCallUiState,
   suppressedEndScreen: Boolean,
   enlargedContactPhoto: Boolean,
+  incomingCallLayout: IncomingCallLayoutConfig?,
   initialShowKeypad: Boolean,
   onDialpadHandled: () -> Unit,
   onAnswer: () -> Unit,
@@ -315,9 +318,9 @@ private fun InCallScreen(
   var showKeypad by rememberSaveable { mutableStateOf(initialShowKeypad) }
   var dtmfPreview by rememberSaveable { mutableStateOf("") }
   var dtmfJob by remember { mutableStateOf<Job?>(null) }
-  var dtmfSeq by remember { mutableStateOf(0) }
+  var dtmfSeq by remember { mutableIntStateOf(0) }
   var showBtDialog by rememberSaveable { mutableStateOf(false) }
-  var elapsedSeconds by remember { mutableStateOf(0L) }
+  var elapsedSeconds by remember { mutableLongStateOf(0L) }
 
   BackHandler(enabled = showKeypad || showBtDialog) {
     if (showBtDialog) {
@@ -378,573 +381,301 @@ private fun InCallScreen(
         .fillMaxSize()
         .systemBarsPadding(),
     ) {
-      val showEnlargedBanner = enlargedContactPhoto && !showKeypad && !primary.photoUri.isNullOrBlank()
+      val showEnlargedBanner = enlargedContactPhoto &&
+        !showKeypad &&
+        !primary.photoUri.isNullOrBlank() &&
+        maxHeight >= 480.dp
       val bannerHeight = when {
         secondary != null -> (maxHeight * 0.28f).coerceIn(130.dp, 240.dp)
-        primary.status == CallStatus.RINGING -> (maxHeight * 0.48f).coerceIn(220.dp, 430.dp)
-        else -> (maxHeight * 0.40f).coerceIn(160.dp, 320.dp)
+        primary.status == CallStatus.RINGING -> (maxHeight * 0.42f).coerceIn(150.dp, 380.dp)
+        else -> (maxHeight * 0.38f).coerceIn(150.dp, 320.dp)
       }
 
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = this@BoxWithConstraints.maxHeight)
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = if (showEnlargedBanner) 16.dp else 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(if (showEnlargedBanner) 8.dp else 10.dp),
-        ) {
-          if (secondary != null) {
-            SecondaryCallCard(
-              secondary = secondary,
-              canMerge = primary.canMerge || secondary.canMerge,
-              onSwap = onSwapCalls,
-              onMerge = onMergeCalls,
-              onHangup = { onHangupSecondary(secondary.callId) },
-            )
-            Spacer(Modifier.height(4.dp))
-          }
-
-          if (showEnlargedBanner) {
-            EnlargedContactPhotoBanner(
-              displayName = primary.displayName,
-              photoUri = primary.photoUri,
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(bannerHeight),
-              shape = RoundedCornerShape(24.dp),
-            )
-          } else {
-            ContactAvatar(
-              displayName = primary.displayName,
-              photoUri = primary.photoUri,
-              size = if (showKeypad) 64.dp else 104.dp,
-            )
-          }
-
-        Text(
-          text = primary.displayName,
-          style = MaterialTheme.typography.headlineMedium,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-
-        if (primary.phoneNumber != primary.displayName) {
-          Text(
-            text = primary.phoneNumber,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          BabofonBrandLogo(size = 18.dp)
-          val statusLabel = when (primary.status) {
-            CallStatus.RINGING -> stringResource(R.string.call_status_incoming)
-            CallStatus.DIALING, CallStatus.CONNECTING -> stringResource(R.string.call_status_dialing)
-            CallStatus.ACTIVE -> CallDurationFormatter.formatSeconds(elapsedSeconds)
-            CallStatus.HOLDING -> stringResource(R.string.call_status_holding)
-            CallStatus.SELECT_PHONE_ACCOUNT -> stringResource(R.string.call_status_select_sim)
-            CallStatus.DISCONNECTING -> stringResource(R.string.call_status_disconnecting)
-            CallStatus.DISCONNECTED -> stringResource(R.string.call_status_disconnected)
-          }
-          Text(
-            text = statusLabel,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          if (primary.simSlot != null) {
-            SimBadge(simSlot = primary.simSlot)
-          }
-        }
-      }
-
-      when {
-        primary.status == CallStatus.SELECT_PHONE_ACCOUNT -> {
-          val context = LocalContext.current
-          val telecom = remember { context.getSystemService(TelecomManager::class.java) }
-          Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            primary.availableAccounts.forEachIndexed { idx, handle ->
-              val label = runCatching { telecom?.getPhoneAccount(handle)?.label?.toString() }.getOrNull()
-                ?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sim_slot_n, idx + 1)
-              Button(
-                onClick = { onSelectPhoneAccount(primary.callId, handle) },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(52.dp),
-              ) {
-                Text(label)
-              }
-            }
-            Spacer(Modifier.height(4.dp))
-            Button(
-              onClick = onHangup,
-              shape = CircleShape,
-              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-              modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .height(56.dp)
-                .width(112.dp),
-            ) {
-              Icon(
-                painter = painterResource(R.drawable.ic_call_end),
-                contentDescription = stringResource(R.string.call_action_hangup),
-                modifier = Modifier.size(24.dp),
-              )
-            }
-          }
-        }
-
-        primary.status == CallStatus.RINGING -> {
-          Row(
+      if (primary.status == CallStatus.RINGING) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          CallerHeaderSection(
+            primary = primary,
+            secondary = secondary,
+            statusLabel = stringResource(R.string.call_status_incoming),
+            showEnlargedBanner = showEnlargedBanner,
+            bannerHeight = bannerHeight,
+            avatarSize = 104.dp,
+            onSwapCalls = onSwapCalls,
+            onMergeCalls = onMergeCalls,
+            onHangupSecondary = onHangupSecondary,
             modifier = Modifier
               .fillMaxWidth()
-              .padding(bottom = 24.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            IncomingActionButton(
-              onClick = onDecline,
-              iconRes = R.drawable.ic_call_end,
-              label = stringResource(R.string.call_action_decline),
-              containerColor = MaterialTheme.colorScheme.error,
-              contentColor = MaterialTheme.colorScheme.onError,
-              buttonSize = 68.dp,
-              iconSize = 28.dp,
-            )
-            IncomingActionButton(
-              onClick = onIgnore,
-              iconRes = R.drawable.ic_notifications_off,
-              label = stringResource(R.string.call_action_ignore),
-              containerColor = MaterialTheme.colorScheme.surfaceVariant,
-              contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              buttonSize = 60.dp,
-              iconSize = 24.dp,
-            )
-            IncomingActionButton(
-              onClick = onAnswer,
-              iconRes = R.drawable.ic_call,
-              label = stringResource(R.string.call_action_answer),
-              containerColor = MaterialTheme.colorScheme.primary,
-              contentColor = MaterialTheme.colorScheme.onPrimary,
-              buttonSize = 68.dp,
-              iconSize = 28.dp,
+              .padding(
+                start = if (showEnlargedBanner) 16.dp else 24.dp,
+                end = if (showEnlargedBanner) 16.dp else 24.dp,
+                top = if (showEnlargedBanner) 16.dp else 44.dp,
+              ),
+          )
+
+          if (incomingCallLayout != null) {
+            IncomingCallButtonsOverlay(
+              layout = incomingCallLayout,
+              editable = false,
+              onAnswer = onAnswer,
+              onIgnore = onIgnore,
+              onDecline = onDecline,
             )
           }
         }
-
-        else -> {
-          Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-          ) {
-            if (showKeypad) {
-              if (dtmfPreview.isNotEmpty()) {
-                Text(
-                  text = dtmfPreview,
-                  style = MaterialTheme.typography.titleLarge,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-              DtmfKeypad(
-                onDigitClick = { digit ->
-                  dtmfPreview += digit
-                  dtmfJob?.cancel()
-                  val currentSeq = dtmfSeq + 1
-                  dtmfSeq = currentSeq
-                  onStopDtmf()
-                  dtmfJob = scope.launch {
-                    onDtmfDigit(digit)
-                    try {
-                      delay(120L)
-                    } finally {
-                      withContext(NonCancellable) {
-                        if (dtmfSeq == currentSeq) {
-                          onStopDtmf()
-                        }
-                      }
-                    }
-                  }
-                },
-              )
-            } else {
-              CallControlsGrid(
-                audio = uiState.audio,
-                isHolding = primary.status == CallStatus.HOLDING,
-                canHold = primary.canHold,
-                showMerge = secondary != null && (primary.canMerge || secondary.canMerge),
-                onToggleMute = onToggleMute,
-                onToggleKeypad = { showKeypad = true },
-                onToggleSpeaker = onToggleSpeaker,
-                onBluetoothClick = {
-                  if (uiState.audio.bluetoothDevices.size > 1) {
-                    showBtDialog = true
-                  } else {
-                    onRouteBluetooth(null)
-                  }
-                },
-                onToggleHold = onToggleHold,
-                onMerge = onMergeCalls,
-              )
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.Center,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              if (showKeypad) {
-                OutlinedButton(
-                  onClick = { showKeypad = false },
-                  modifier = Modifier.padding(end = 16.dp),
-                ) {
-                  Text(stringResource(R.string.action_back))
-                }
-              }
-
-              Button(
-                onClick = onHangup,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier
-                  .height(64.dp)
-                  .width(120.dp),
-              ) {
-                Icon(
-                  painter = painterResource(R.drawable.ic_call_end),
-                  contentDescription = stringResource(R.string.call_action_hangup),
-                  modifier = Modifier.size(28.dp),
-                )
-              }
-            }
-          }
+      } else {
+        val statusLabel = when (primary.status) {
+          CallStatus.DIALING, CallStatus.CONNECTING -> stringResource(R.string.call_status_dialing)
+          CallStatus.ACTIVE -> CallDurationFormatter.formatSeconds(elapsedSeconds)
+          CallStatus.HOLDING -> stringResource(R.string.call_status_holding)
+          CallStatus.SELECT_PHONE_ACCOUNT -> stringResource(R.string.call_status_select_sim)
+          CallStatus.DISCONNECTING -> stringResource(R.string.call_status_disconnecting)
+          CallStatus.DISCONNECTED -> stringResource(R.string.call_status_disconnected)
+          CallStatus.RINGING -> stringResource(R.string.call_status_incoming)
         }
-      }
-    }
-    }
-  }
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = this@BoxWithConstraints.maxHeight)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = if (showEnlargedBanner) 16.dp else 24.dp, vertical = 16.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+          CallerHeaderSection(
+            primary = primary,
+            secondary = secondary,
+            statusLabel = statusLabel,
+            showEnlargedBanner = showEnlargedBanner,
+            bannerHeight = bannerHeight,
+            avatarSize = if (showKeypad) 64.dp else 104.dp,
+            onSwapCalls = onSwapCalls,
+            onMergeCalls = onMergeCalls,
+            onHangupSecondary = onHangupSecondary,
+          )
 
-  if (showBtDialog) {
-    AlertDialog(
-      onDismissRequest = { showBtDialog = false },
-      title = { Text(stringResource(R.string.call_action_bluetooth)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          val isPhoneActive = !uiState.audio.isBluetoothOn
-          OutlinedButton(
-            onClick = {
-              showBtDialog = false
-              onRoutePhone()
-            },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Text(stringResource(R.string.call_bluetooth_phone))
-              if (isPhoneActive) {
-                Icon(
-                  painter = painterResource(R.drawable.ic_check),
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-          }
-          uiState.audio.bluetoothDevices.forEach { bt ->
-            val isBtActive = uiState.audio.isBluetoothOn && uiState.audio.activeBluetoothAddress == bt.address
-            OutlinedButton(
-              onClick = {
-                showBtDialog = false
-                onRouteBluetooth(bt)
-              },
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
+          when {
+            primary.status == CallStatus.SELECT_PHONE_ACCOUNT -> {
+              val context = LocalContext.current
+              val telecom = remember { context.getSystemService(TelecomManager::class.java) }
+              Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
-                Text(bt.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (isBtActive) {
+                primary.availableAccounts.forEachIndexed { idx, handle ->
+                  val label = runCatching { telecom?.getPhoneAccount(handle)?.label?.toString() }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: stringResource(R.string.sim_slot_n, idx + 1)
+                  Button(
+                    onClick = { onSelectPhoneAccount(primary.callId, handle) },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(52.dp),
+                  ) {
+                    Text(label)
+                  }
+                }
+                Spacer(Modifier.height(4.dp))
+                Button(
+                  onClick = onHangup,
+                  shape = CircleShape,
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = CallActionColors.HangupRed,
+                    contentColor = CallActionColors.HangupContentWhite,
+                  ),
+                  modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .height(56.dp)
+                    .width(112.dp),
+                ) {
                   Icon(
-                    painter = painterResource(R.drawable.ic_check),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    painter = painterResource(R.drawable.ic_call_end),
+                    contentDescription = stringResource(R.string.call_action_hangup),
+                    modifier = Modifier.size(24.dp),
                   )
                 }
               }
             }
-          }
-        }
-      },
-      confirmButton = {
-        TextButton(onClick = { showBtDialog = false }) {
-          Text(stringResource(R.string.contact_cancel))
-        }
-      },
-    )
-  }
-}
 
-@Composable
-private fun SecondaryCallCard(
-  secondary: ActiveCallUi,
-  canMerge: Boolean,
-  onSwap: () -> Unit,
-  onMerge: () -> Unit,
-  onHangup: () -> Unit,
-) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = secondary.displayName,
-          style = MaterialTheme.typography.titleSmall,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        val statusRes = when (secondary.status) {
-          CallStatus.HOLDING -> R.string.call_status_holding
-          CallStatus.RINGING -> R.string.call_status_incoming
-          CallStatus.DIALING, CallStatus.CONNECTING -> R.string.call_status_dialing
-          CallStatus.DISCONNECTING -> R.string.call_status_disconnecting
-          CallStatus.DISCONNECTED -> R.string.call_status_disconnected
-          else -> R.string.call_status_active
-        }
-        Text(
-          text = stringResource(statusRes),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilledTonalIconButton(onClick = onSwap) {
-          Icon(
-            painter = painterResource(R.drawable.ic_swap_calls),
-            contentDescription = stringResource(R.string.call_action_swap),
-          )
-        }
-        if (canMerge) {
-          FilledTonalIconButton(onClick = onMerge) {
-            Icon(
-              painter = painterResource(R.drawable.ic_call_merge),
-              contentDescription = stringResource(R.string.call_action_merge),
-            )
-          }
-        }
-        FilledTonalIconButton(
-          onClick = onHangup,
-          colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-          ),
-        ) {
-          Icon(
-            painter = painterResource(R.drawable.ic_call_end),
-            contentDescription = stringResource(R.string.call_action_hangup),
-          )
-        }
-      }
-    }
-  }
-}
+            else -> {
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+              ) {
+                if (showKeypad) {
+                  if (dtmfPreview.isNotEmpty()) {
+                    Text(
+                      text = dtmfPreview,
+                      style = MaterialTheme.typography.titleLarge,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  DtmfKeypad(
+                    onDigitClick = { digit ->
+                      dtmfPreview += digit
+                      dtmfJob?.cancel()
+                      val currentSeq = dtmfSeq + 1
+                      dtmfSeq = currentSeq
+                      onStopDtmf()
+                      dtmfJob = scope.launch {
+                        onDtmfDigit(digit)
+                        try {
+                          delay(120L)
+                        } finally {
+                          withContext(NonCancellable) {
+                            if (dtmfSeq == currentSeq) {
+                              onStopDtmf()
+                            }
+                          }
+                        }
+                      }
+                    },
+                  )
+                } else {
+                  CallControlsGrid(
+                    audio = uiState.audio,
+                    isHolding = primary.status == CallStatus.HOLDING,
+                    canHold = primary.canHold,
+                    showMerge = secondary != null && (primary.canMerge || secondary.canMerge),
+                    onToggleMute = onToggleMute,
+                    onToggleKeypad = { showKeypad = true },
+                    onToggleSpeaker = onToggleSpeaker,
+                    onBluetoothClick = {
+                      if (uiState.audio.bluetoothDevices.size > 1) {
+                        showBtDialog = true
+                      } else {
+                        onRouteBluetooth(null)
+                      }
+                    },
+                    onToggleHold = onToggleHold,
+                    onMerge = onMergeCalls,
+                  )
+                }
 
-@Composable
-private fun CallControlsGrid(
-  audio: CallAudioUi,
-  isHolding: Boolean,
-  canHold: Boolean,
-  showMerge: Boolean,
-  onToggleMute: () -> Unit,
-  onToggleKeypad: () -> Unit,
-  onToggleSpeaker: () -> Unit,
-  onBluetoothClick: () -> Unit,
-  onToggleHold: () -> Unit,
-  onMerge: () -> Unit,
-) {
-  Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-      ControlTile(
-        iconRes = R.drawable.ic_mic_off,
-        label = stringResource(R.string.call_action_mute),
-        active = audio.isMuted,
-        onClick = onToggleMute,
-      )
-      ControlTile(
-        iconRes = R.drawable.ic_dialpad,
-        label = stringResource(R.string.call_action_keypad),
-        active = false,
-        onClick = onToggleKeypad,
-      )
-      ControlTile(
-        iconRes = R.drawable.ic_volume_up,
-        label = stringResource(R.string.call_action_speaker),
-        active = audio.isSpeakerOn,
-        onClick = onToggleSpeaker,
-      )
-    }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.Center,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  if (showKeypad) {
+                    OutlinedButton(
+                      onClick = { showKeypad = false },
+                      modifier = Modifier.padding(end = 16.dp),
+                    ) {
+                      Text(stringResource(R.string.action_back))
+                    }
+                  }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-      ControlTile(
-        iconRes = R.drawable.ic_bluetooth_audio,
-        label = stringResource(R.string.call_action_bluetooth),
-        active = audio.isBluetoothOn,
-        enabled = audio.supportsBluetooth,
-        onClick = onBluetoothClick,
-      )
-      ControlTile(
-        iconRes = if (isHolding) R.drawable.ic_play_arrow else R.drawable.ic_pause,
-        label = stringResource(if (isHolding) R.string.call_action_unhold else R.string.call_action_hold),
-        active = isHolding,
-        enabled = canHold,
-        onClick = onToggleHold,
-      )
-      if (showMerge) {
-        ControlTile(
-          iconRes = R.drawable.ic_call_merge,
-          label = stringResource(R.string.call_action_merge),
-          active = false,
-          onClick = onMerge,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun ControlTile(
-  @DrawableRes iconRes: Int,
-  label: String,
-  active: Boolean,
-  enabled: Boolean = true,
-  onClick: () -> Unit,
-) {
-  Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-    modifier = Modifier.width(84.dp),
-  ) {
-    FilledTonalIconButton(
-      onClick = onClick,
-      enabled = enabled,
-      colors = IconButtonDefaults.filledTonalIconButtonColors(
-        containerColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-      ),
-      modifier = Modifier.size(60.dp),
-    ) {
-      Icon(painter = painterResource(iconRes), contentDescription = label, modifier = Modifier.size(26.dp))
-    }
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelMedium,
-      color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
-}
-
-@Composable
-private fun IncomingActionButton(
-  onClick: () -> Unit,
-  @DrawableRes iconRes: Int,
-  label: String,
-  containerColor: androidx.compose.ui.graphics.Color,
-  contentColor: androidx.compose.ui.graphics.Color,
-  buttonSize: Dp,
-  iconSize: Dp,
-) {
-  Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
-    modifier = Modifier
-      .clip(RoundedCornerShape(18.dp))
-      .clickable(onClick = onClick)
-      .padding(horizontal = 8.dp, vertical = 4.dp),
-  ) {
-    Surface(
-      shape = CircleShape,
-      color = containerColor,
-      contentColor = contentColor,
-      modifier = Modifier.size(buttonSize),
-    ) {
-      Box(contentAlignment = Alignment.Center) {
-        Icon(
-          painter = painterResource(iconRes),
-          contentDescription = label,
-          modifier = Modifier.size(iconSize),
-        )
-      }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelMedium,
-      maxLines = 1,
-      softWrap = false,
-    )
-  }
-}
-
-private val DtmfRows = listOf(
-  listOf('1', '2', '3'),
-  listOf('4', '5', '6'),
-  listOf('7', '8', '9'),
-  listOf('*', '0', '#'),
-)
-
-@Composable
-private fun DtmfKeypad(onDigitClick: (Char) -> Unit) {
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    DtmfRows.forEach { row ->
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        row.forEach { ch ->
-          Surface(
-            onClick = { onDigitClick(ch) },
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier
-              .weight(1f)
-              .height(52.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Text(text = ch.toString(), style = MaterialTheme.typography.titleLarge)
+                  Button(
+                    onClick = onHangup,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = CallActionColors.HangupRed,
+                      contentColor = CallActionColors.HangupContentWhite,
+                    ),
+                    modifier = Modifier
+                      .height(64.dp)
+                      .width(120.dp),
+                  ) {
+                    Icon(
+                      painter = painterResource(R.drawable.ic_call_end),
+                      contentDescription = stringResource(R.string.call_action_hangup),
+                      modifier = Modifier.size(28.dp),
+                    )
+                  }
+                }
+              }
             }
           }
         }
+      }
+    }
+  }
+
+  if (showBtDialog) {
+    BluetoothRouteDialog(
+      audio = uiState.audio,
+      onRoutePhone = onRoutePhone,
+      onRouteBluetooth = onRouteBluetooth,
+      onDismiss = { showBtDialog = false },
+    )
+  }
+}
+
+@Composable
+private fun CallerHeaderSection(
+  primary: ActiveCallUi,
+  secondary: ActiveCallUi?,
+  statusLabel: String,
+  showEnlargedBanner: Boolean,
+  bannerHeight: Dp,
+  avatarSize: Dp,
+  onSwapCalls: () -> Unit,
+  onMergeCalls: () -> Unit,
+  onHangupSecondary: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(if (showEnlargedBanner) 8.dp else 10.dp),
+  ) {
+    if (secondary != null) {
+      SecondaryCallCard(
+        secondary = secondary,
+        canMerge = primary.canMerge || secondary.canMerge,
+        onSwap = onSwapCalls,
+        onMerge = onMergeCalls,
+        onHangup = { onHangupSecondary(secondary.callId) },
+      )
+      Spacer(Modifier.height(4.dp))
+    }
+
+    if (showEnlargedBanner) {
+      EnlargedContactPhotoBanner(
+        displayName = primary.displayName,
+        photoUri = primary.photoUri,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(bannerHeight),
+        shape = RoundedCornerShape(24.dp),
+      )
+    } else {
+      ContactAvatar(
+        displayName = primary.displayName,
+        photoUri = primary.photoUri,
+        size = avatarSize,
+      )
+    }
+
+    Text(
+      text = primary.displayName,
+      style = MaterialTheme.typography.headlineMedium,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+
+    if (primary.phoneNumber != primary.displayName) {
+      Text(
+        text = primary.phoneNumber,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      BabofonBrandLogo(size = 18.dp)
+      Text(
+        text = statusLabel,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      if (primary.simSlot != null) {
+        SimBadge(simSlot = primary.simSlot)
       }
     }
   }

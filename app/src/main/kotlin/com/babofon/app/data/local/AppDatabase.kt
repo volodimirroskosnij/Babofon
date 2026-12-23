@@ -11,8 +11,9 @@ import androidx.room.RoomDatabase
     SmsSendProgressEntity::class,
     BlockedContactEntity::class,
     IgnoredCallHistoryEntity::class,
+    ScreenLayoutEntity::class,
   ],
-  version = 7,
+  version = 8,
   exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,4 +23,5 @@ abstract class AppDatabase : RoomDatabase() {
   abstract fun smsSendProgressDao(): SmsSendProgressDao
   abstract fun blockedContactDao(): BlockedContactDao
   abstract fun ignoredCallHistoryDao(): IgnoredCallHistoryDao
+  abstract fun screenLayoutDao(): ScreenLayoutDao
 }

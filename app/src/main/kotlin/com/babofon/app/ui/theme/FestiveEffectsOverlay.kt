@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,7 +25,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -148,7 +149,7 @@ fun FestiveAmbientOverlay(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  var elapsedSec by remember { mutableStateOf(0f) }
+  var elapsedSec by remember { mutableFloatStateOf(0f) }
   val needsAnimation = isStarted &&
     ((snowEnabled && snowColor != Color.Transparent) || (garlandEnabled && !compactMode))
   LaunchedEffect(needsAnimation) {
@@ -200,7 +201,7 @@ fun FestiveAmbientOverlay(
           val x0 = i * span
           val x1 = (i + 1) * span
           val cx = (x0 + x1) * 0.5f
-          garlandPath.quadraticBezierTo(cx, topY + sag, x1, topY)
+          garlandPath.quadraticTo(cx, topY + sag, x1, topY)
         }
         drawPath(
           path = garlandPath,

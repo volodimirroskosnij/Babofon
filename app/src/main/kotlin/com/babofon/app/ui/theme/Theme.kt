@@ -86,6 +86,8 @@ fun BabofonTheme(
   snowfallEnabled: Boolean = true,
   garlandEnabled: Boolean = true,
   compactEffects: Boolean = false,
+  manageSystemBars: Boolean = true,
+  renderAmbientEffects: Boolean = true,
   content: @Composable () -> Unit,
 ) {
   val darkTheme = ThemePackRegistry.resolveEffectiveDarkTheme(
@@ -107,7 +109,7 @@ fun BabofonTheme(
   )
 
   val view = LocalView.current
-  if (!view.isInEditMode) {
+  if (!view.isInEditMode && manageSystemBars) {
     SideEffect {
       val window = view.context.findActivity()?.window ?: return@SideEffect
       val controller = WindowCompat.getInsetsController(window, view)
@@ -121,20 +123,24 @@ fun BabofonTheme(
       colorScheme = colorScheme,
       typography = Typography,
     ) {
-      Box(modifier = Modifier.fillMaxSize()) {
+      if (renderAmbientEffects) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          content()
+          FestiveBackgroundDecor(
+            glowColor = if (darkTheme) resolvedPack.frostGlowDark else resolvedPack.frostGlowLight,
+            isDarkTheme = darkTheme,
+            enabled = resolvedPack.isFestive && festiveBackgroundEnabled,
+          )
+          FestiveAmbientOverlay(
+            isFestiveTheme = resolvedPack.isFestive,
+            snowColor = if (darkTheme) resolvedPack.snowColorDark else resolvedPack.snowColorLight,
+            snowEnabled = snowfallEnabled,
+            garlandEnabled = garlandEnabled,
+            compactMode = compactEffects,
+          )
+        }
+      } else {
         content()
-        FestiveBackgroundDecor(
-          glowColor = if (darkTheme) resolvedPack.frostGlowDark else resolvedPack.frostGlowLight,
-          isDarkTheme = darkTheme,
-          enabled = resolvedPack.isFestive && festiveBackgroundEnabled,
-        )
-        FestiveAmbientOverlay(
-          isFestiveTheme = resolvedPack.isFestive,
-          snowColor = if (darkTheme) resolvedPack.snowColorDark else resolvedPack.snowColorLight,
-          snowEnabled = snowfallEnabled,
-          garlandEnabled = garlandEnabled,
-          compactMode = compactEffects,
-        )
       }
     }
   }

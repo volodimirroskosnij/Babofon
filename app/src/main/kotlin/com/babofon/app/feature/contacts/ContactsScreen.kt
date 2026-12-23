@@ -418,9 +418,10 @@ private fun ContactRow(
   onSmsClick: () -> Unit,
 ) {
   val hasPhone = contact.phoneNumber.isNotBlank()
+  val primaryEmail = contact.primaryEmail
   val subtitle = when {
     hasPhone -> contact.phoneNumber
-    !contact.primaryEmail.isNullOrBlank() -> contact.primaryEmail
+    !primaryEmail.isNullOrBlank() -> primaryEmail
     else -> stringResource(R.string.contacts_no_phone)
   }
   val rowBackground = if (isSelected) {

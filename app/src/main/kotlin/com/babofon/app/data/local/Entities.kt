@@ -114,3 +114,14 @@ data class IgnoredCallHistoryEntity(
   @ColumnInfo(name = "created_at_millis")
   val createdAtMillis: Long,
 )
+
+@Entity(tableName = "screen_layouts")
+data class ScreenLayoutEntity(
+  @PrimaryKey
+  @ColumnInfo(name = "screen_id")
+  val screenId: String,
+  @ColumnInfo(name = "config_json")
+  val configJson: String,
+  @ColumnInfo(name = "updated_at_millis")
+  val updatedAtMillis: Long,
+)

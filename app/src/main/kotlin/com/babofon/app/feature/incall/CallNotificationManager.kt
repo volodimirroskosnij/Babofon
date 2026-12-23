@@ -69,7 +69,11 @@ class CallNotificationManager @Inject constructor(
   }
 
   @SuppressLint("MissingPermission")
-  fun showIncomingCallNotification(call: ActiveCallUi) {
+  fun showIncomingCallNotification(
+    call: ActiveCallUi,
+    answerLeftOfDecline: Boolean = false,
+    showIgnoreAction: Boolean = true,
+  ) {
     ensureChannels()
     val nm = manager ?: return
 
@@ -80,7 +84,7 @@ class CallNotificationManager @Inject constructor(
     val callerName = call.displayName.ifBlank { context.getString(R.string.call_unknown_number) }
     val caller = Person.Builder().setName(callerName).build()
 
-    val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
+    val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
       .setSmallIcon(R.drawable.ic_notif_call)
       .setContentTitle(callerName)
       .setContentText(context.getString(R.string.notif_incoming_call))
@@ -93,24 +97,22 @@ class CallNotificationManager @Inject constructor(
       .addPerson(caller)
       .setContentIntent(fullScreenPending)
       .setFullScreenIntent(fullScreenPending, true)
-      .addAction(
-        R.drawable.ic_call_end,
-        context.getString(R.string.call_action_decline),
-        declinePending,
-      )
-      .addAction(
-        R.drawable.ic_notifications_off,
-        context.getString(R.string.call_action_ignore),
-        ignorePending,
-      )
-      .addAction(
-        R.drawable.ic_call,
-        context.getString(R.string.call_action_answer),
-        answerPending,
-      )
-      .build()
 
-    nm.notify(INCOMING_NOTIFICATION_ID, notification)
+    if (answerLeftOfDecline) {
+      builder.addAction(R.drawable.ic_call, context.getString(R.string.call_action_answer), answerPending)
+      if (showIgnoreAction) {
+        builder.addAction(R.drawable.ic_notifications_off, context.getString(R.string.call_action_ignore), ignorePending)
+      }
+      builder.addAction(R.drawable.ic_call_end, context.getString(R.string.call_action_decline), declinePending)
+    } else {
+      builder.addAction(R.drawable.ic_call_end, context.getString(R.string.call_action_decline), declinePending)
+      if (showIgnoreAction) {
+        builder.addAction(R.drawable.ic_notifications_off, context.getString(R.string.call_action_ignore), ignorePending)
+      }
+      builder.addAction(R.drawable.ic_call, context.getString(R.string.call_action_answer), answerPending)
+    }
+
+    runCatching { nm.notify(INCOMING_NOTIFICATION_ID, builder.build()) }
   }
 
   fun cancelIncomingNotification() {

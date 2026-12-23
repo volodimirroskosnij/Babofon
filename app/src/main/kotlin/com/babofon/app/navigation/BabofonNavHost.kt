@@ -1,7 +1,6 @@
 package com.babofon.app.navigation
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,10 +49,11 @@ import com.babofon.app.feature.onboarding.OnboardingScreen
 import com.babofon.app.feature.phone.PhoneScreen
 import com.babofon.app.feature.settings.BackupScreen
 import com.babofon.app.feature.settings.CustomizationScreen
+import com.babofon.app.feature.settings.IncomingCallEditorScreen
+import com.babofon.app.feature.settings.InterfaceEditorHubScreen
 import com.babofon.app.feature.settings.SettingsScreen
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BabofonNavHost(
   startAtOnboarding: Boolean,
@@ -136,9 +136,9 @@ fun BabofonNavHost(
   Column(modifier = Modifier.fillMaxSize()) {
     val activeCall = callUiState.primaryCall
     val showBanner = callUiState.hasActiveOrOngoingCall && activeCall != null
-    if (showBanner && activeCall != null) {
+    if (showBanner) {
       ActiveCallBanner(
-        callerTitle = activeCall.displayName,
+        callerTitle = activeCall!!.displayName,
         onClick = mainAppViewModel::returnToActiveCall,
       )
     }
@@ -302,6 +302,7 @@ fun BabofonNavHost(
         SettingsScreen(
           onBackClick = safePopBackStack,
           onOpenCustomization = { navController.navigate(AppRoute.Customization.route) },
+          onOpenInterfaceEditor = { navController.navigate(AppRoute.InterfaceEditor.route) },
           onOpenBlocklist = { navController.navigate(AppRoute.Blocklist.route) },
           onOpenBackup = { navController.navigate(AppRoute.Backup.route) },
         )
@@ -309,6 +310,17 @@ fun BabofonNavHost(
 
       composable(AppRoute.Customization.route) {
         CustomizationScreen(onBackClick = safePopBackStack)
+      }
+
+      composable(AppRoute.InterfaceEditor.route) {
+        InterfaceEditorHubScreen(
+          onBackClick = safePopBackStack,
+          onOpenIncomingCallEditor = { navController.navigate(AppRoute.IncomingCallEditor.route) },
+        )
+      }
+
+      composable(AppRoute.IncomingCallEditor.route) {
+        IncomingCallEditorScreen(onBackClick = safePopBackStack)
       }
 
       composable(AppRoute.Blocklist.route) {

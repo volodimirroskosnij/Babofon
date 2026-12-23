@@ -145,7 +145,7 @@ object GitHubUpdateCodec {
     return hex.lowercase()
   }
 
-  fun summarizeChangelog(raw: String, maxLines: Int = 5, maxChars: Int = 320): String {
+  fun summarizeChangelog(raw: String, maxLines: Int = 15, maxChars: Int = 1_200): String {
     val cleanedLines = raw.lines()
       .map { it.trim() }
       .filter { it.isNotEmpty() }

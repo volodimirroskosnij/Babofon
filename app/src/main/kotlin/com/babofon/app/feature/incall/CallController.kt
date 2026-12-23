@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -15,16 +16,21 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.PhoneAccountSuggestion
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
+import androidx.core.app.ServiceCompat
 import com.babofon.app.R
 import com.babofon.app.core.datastore.AppPreferences
+import com.babofon.app.core.di.ApplicationScope
+import com.babofon.app.core.di.IoDispatcher
+import com.babofon.app.core.di.MainDispatcher
 import com.babofon.app.core.phone.PhoneNumberNormalizer
 import com.babofon.app.core.telecom.SimManager
 import com.babofon.app.data.calllog.CallLogRepository
 import com.babofon.app.data.contacts.ContactsRepository
+import com.babofon.app.data.editor.ScreenLayoutRepository
+import com.babofon.app.ui.editor.IncomingCallLayoutConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,8 +57,11 @@ class CallController @Inject constructor(
   private val ignoredCallTracker: IgnoredCallTracker,
   private val callLogRepository: CallLogRepository,
   private val appPreferences: AppPreferences,
+  private val screenLayoutRepository: ScreenLayoutRepository,
+  @ApplicationScope private val scope: CoroutineScope,
+  @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+  @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
 ) {
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val mainHandler = Handler(Looper.getMainLooper())
 
   private val callIds = IdentityHashMap<Call, Int>()
@@ -69,17 +78,32 @@ class CallController @Inject constructor(
   private var silentUnknownCallersEnabled: Boolean = false
   @Volatile
   private var silentPrefLoaded: Boolean = false
+  @Volatile
+  private var cameraFlashBlockEnabled: Boolean = false
+  @Volatile
+  private var incomingCallLayout: IncomingCallLayoutConfig = IncomingCallLayoutConfig.Default
 
   private var inCallService: InCallService? = null
+  private var isServiceForeground: Boolean = false
 
   private val _uiState = MutableStateFlow(InCallUiState())
   val uiState: StateFlow<InCallUiState> = _uiState.asStateFlow()
 
   init {
-    scope.launch(Dispatchers.IO) {
+    scope.launch(ioDispatcher) {
       appPreferences.settingsFlow.collect { settings ->
         silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled
+        cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled
         silentPrefLoaded = true
+      }
+    }
+    scope.launch(ioDispatcher) {
+      screenLayoutRepository.incomingCallLayout.collect { layout ->
+        val changed = incomingCallLayout != layout
+        incomingCallLayout = layout
+        if (changed && _uiState.value.calls.any { it.status == CallStatus.RINGING }) {
+          runOnMain { refreshNotifications() }
+        }
       }
     }
   }
@@ -95,6 +119,7 @@ class CallController @Inject constructor(
   fun attachService(service: InCallService) {
     runOnMain {
       inCallService = service
+      @Suppress("DEPRECATION")
       runCatching { service.callAudioState }.getOrNull()?.let { onCallAudioStateChanged(it) }
     }
   }
@@ -121,7 +146,8 @@ class CallController @Inject constructor(
         _uiState.value = InCallUiState()
         notificationManager.cancelIncomingNotification()
         notificationManager.cancelOngoingNotification()
-        runCatching { service.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE) }
+        runCatching { ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        isServiceForeground = false
         inCallService = null
       }
     }
@@ -196,16 +222,17 @@ class CallController @Inject constructor(
         }
         pendingSilentCheckCallIds.add(callId)
         publishState()
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
           val silentEnabledNow = if (silentPrefLoaded) {
             silentUnknownCallersEnabled
           } else {
             withTimeoutOrNull(800L) {
-              appPreferences.settingsFlow.first().silentUnknownCallersEnabled
-            }?.also {
-              silentUnknownCallersEnabled = it
+              appPreferences.settingsFlow.first()
+            }?.also { settings ->
+              silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled
+              cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled
               silentPrefLoaded = true
-            } ?: silentUnknownCallersEnabled
+            }?.silentUnknownCallersEnabled ?: silentUnknownCallersEnabled
           }
           val (isKnown, match) = if (!silentEnabledNow) {
             true to null
@@ -219,7 +246,7 @@ class CallController @Inject constructor(
           val highResPhoto = match?.let {
             contactsRepository.getContactHighResPhotoUri(it.contactId) ?: it.photoUri
           }
-          withContext(Dispatchers.Main.immediate) {
+          withContext(mainDispatcher) {
             val stillPending = pendingSilentCheckCallIds.remove(callId)
             val currentCall = activeCalls[callId]
             if (currentCall == null) {
@@ -389,7 +416,7 @@ class CallController @Inject constructor(
     runCatching {
       context.getSystemService(TelecomManager::class.java)?.silenceRinger()
     }
-    callFlashSuppressor.startSuppressing()
+    callFlashSuppressor.startSuppressing(useCameraLock = cameraFlashBlockEnabled)
     notificationManager.cancelIncomingNotification()
     publishState(dismissIfEmpty = dismissUi)
   }
@@ -452,6 +479,7 @@ class CallController @Inject constructor(
     }
   }
 
+  @Suppress("DEPRECATION")
   fun toggleSpeaker() {
     runOnMain {
       val service = inCallService ?: return@runOnMain
@@ -464,6 +492,7 @@ class CallController @Inject constructor(
     }
   }
 
+  @Suppress("DEPRECATION")
   fun routeBluetooth(device: BluetoothDevice? = null) {
     runOnMain {
       val service = inCallService ?: return@runOnMain
@@ -479,17 +508,16 @@ class CallController @Inject constructor(
           if (firstBt != null) {
             service.requestBluetoothAudio(firstBt)
           } else {
-            @Suppress("DEPRECATION")
             service.setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
           }
         }
       } else {
-        @Suppress("DEPRECATION")
         service.setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
       }
     }
   }
 
+  @Suppress("DEPRECATION")
   fun routeToEarpiece() {
     runOnMain {
       inCallService?.setAudioRoute(CallAudioState.ROUTE_WIRED_OR_EARPIECE)
@@ -608,7 +636,7 @@ class CallController @Inject constructor(
   }
 
   private fun scheduleIgnoredCallLogCleanup() {
-    scope.launch(Dispatchers.IO) {
+    scope.launch(ioDispatcher) {
       val checkDelays = listOf(300L, 900L, 1800L)
       for (waitMs in checkDelays) {
         delay(waitMs)
@@ -661,11 +689,11 @@ class CallController @Inject constructor(
     if (lastResolvedHandleByCallId[callId] == rawNumber) return
     lastResolvedHandleByCallId[callId] = rawNumber
     contactOverrides.remove(callId)
-    scope.launch(Dispatchers.IO) {
+    scope.launch(ioDispatcher) {
       val match = contactsRepository.findContactByPhone(rawNumber)
       if (match != null) {
         val highResPhotoUri = contactsRepository.getContactHighResPhotoUri(match.contactId) ?: match.photoUri
-        launch(Dispatchers.Main.immediate) {
+        withContext(mainDispatcher) {
           if (activeCalls.containsKey(callId) && lastResolvedHandleByCallId[callId] == rawNumber) {
             contactOverrides[callId] = match.displayName to highResPhotoUri
             publishState()
@@ -702,7 +730,12 @@ class CallController @Inject constructor(
     val state = _uiState.value
     val ringing = state.calls.firstOrNull { it.status == CallStatus.RINGING }
     if (ringing != null) {
-      notificationManager.showIncomingCallNotification(ringing)
+      val layout = incomingCallLayout
+      notificationManager.showIncomingCallNotification(
+        call = ringing,
+        answerLeftOfDecline = layout.isAnswerLeftOfDecline(),
+        showIgnoreAction = layout.ignore.visible,
+      )
     } else {
       notificationManager.cancelIncomingNotification()
     }
@@ -718,16 +751,35 @@ class CallController @Inject constructor(
     val service = inCallService
     if (ongoing != null && service != null) {
       val notification = notificationManager.buildOngoingCallNotification(ongoing, state.audio.isMuted)
-      val startedFg = runCatching {
-        service.startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notification)
-      }.isSuccess
-      if (!startedFg) {
-        val fallbackNotif = notificationManager.buildOngoingCallFallbackNotification(ongoing, state.audio.isMuted)
-        notificationManager.showOngoingFallbackNotification(fallbackNotif)
+      if (isServiceForeground) {
+        notificationManager.showOngoingFallbackNotification(notification)
+      } else {
+        val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        } else {
+          0
+        }
+        val startedFg = runCatching {
+          ServiceCompat.startForeground(
+            service,
+            CallNotificationManager.ONGOING_NOTIFICATION_ID,
+            notification,
+            fgType,
+          )
+        }.isSuccess
+        if (startedFg) {
+          isServiceForeground = true
+        } else {
+          val fallbackNotif = notificationManager.buildOngoingCallFallbackNotification(ongoing, state.audio.isMuted)
+          notificationManager.showOngoingFallbackNotification(fallbackNotif)
+        }
       }
     } else if (service != null) {
-      runCatching {
-        service.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
+      if (isServiceForeground) {
+        runCatching {
+          ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        isServiceForeground = false
       }
       notificationManager.cancelOngoingNotification()
     }

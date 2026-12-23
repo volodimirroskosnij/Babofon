@@ -9,6 +9,7 @@ import android.provider.Telephony
 import androidx.room.withTransaction
 import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.core.datastore.AppPreferences
+import com.babofon.app.core.di.IoDispatcher
 import com.babofon.app.core.model.AppLanguage
 import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.model.ThemeMode
@@ -18,6 +19,7 @@ import com.babofon.app.core.telecom.SimManager
 import com.babofon.app.data.blocklist.BlockActionResult
 import com.babofon.app.data.blocklist.BlocklistRepository
 import com.babofon.app.data.contacts.ContactsRepository
+import com.babofon.app.data.editor.ScreenLayoutRepository
 import com.babofon.app.data.local.AppDatabase
 import com.babofon.app.data.local.SmsThreadMetaDao
 import com.babofon.app.data.local.SmsThreadMetaEntity
@@ -25,7 +27,7 @@ import com.babofon.app.data.sms.SmsRepository
 import com.babofon.app.feature.contacts.model.ContactAccount
 import com.babofon.app.feature.contacts.model.ContactDetail
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -52,10 +54,12 @@ class BackupRepository @Inject constructor(
   private val smsThreadMetaDao: SmsThreadMetaDao,
   private val blocklistRepository: BlocklistRepository,
   private val appPreferences: AppPreferences,
+  private val screenLayoutRepository: ScreenLayoutRepository,
   private val appLocaleManager: AppLocaleManager,
   private val permissionsManager: PermissionsManager,
   private val normalizer: PhoneNumberNormalizer,
   private val simManager: SimManager,
+  @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
   companion object {
     private val ALLOWED_ENTRIES = setOf(
@@ -95,7 +99,7 @@ class BackupRepository @Inject constructor(
     )
   }
 
-  suspend fun exportToZip(outputUri: Uri, password: CharArray? = null): BackupExportSummary = withContext(Dispatchers.IO) {
+  suspend fun exportToZip(outputUri: Uri, password: CharArray? = null): BackupExportSummary = withContext(ioDispatcher) {
     contactsRepository.syncFromSystem()
     val contacts = contactsRepository.getAllContactDetails()
     val smsList = loadAllSmsForBackup()
@@ -128,6 +132,8 @@ class BackupRepository @Inject constructor(
       garlandEnabled = settings.garlandEnabled,
       smsComposeWarningEnabled = settings.smsComposeWarningEnabled,
       silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled,
+      cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled,
+      screenLayoutsJson = screenLayoutRepository.exportAllAsJson(),
     )
 
     val manifest = JSONObject().apply {
@@ -182,7 +188,7 @@ class BackupRepository @Inject constructor(
     )
   }
 
-  suspend fun restoreFromZip(inputUri: Uri, password: CharArray? = null): BackupRestoreSummary = withContext(Dispatchers.IO) {
+  suspend fun restoreFromZip(inputUri: Uri, password: CharArray? = null): BackupRestoreSummary = withContext(ioDispatcher) {
     val entries = HashMap<String, String>()
     val inStream = context.contentResolver.openInputStream(inputUri)
       ?: error("Cannot open backup file")
@@ -274,6 +280,8 @@ class BackupRepository @Inject constructor(
       appPreferences.setGarlandEnabled(settingsPayload.garlandEnabled)
       appPreferences.setSmsComposeWarningEnabled(settingsPayload.smsComposeWarningEnabled)
       appPreferences.setSilentUnknownCallersEnabled(settingsPayload.silentUnknownCallersEnabled)
+      appPreferences.setCameraFlashBlockEnabled(settingsPayload.cameraFlashBlockEnabled)
+      screenLayoutRepository.importFromJson(settingsPayload.screenLayoutsJson)
       if (settingsPayload.hasAccountPref) {
         appPreferences.setPreferredAccount(settingsPayload.preferredAccountName, settingsPayload.preferredAccountType)
       }

@@ -61,4 +61,12 @@ class FlashSuppressionPolicyTest {
       ),
     )
   }
+
+  @Test
+  fun shouldUseCameraLock_requiresBothUserOptInAndPermission() {
+    assertFalse(FlashSuppressionPolicy.shouldUseCameraLock(cameraFlashBlockEnabled = false, hasCameraPermission = false))
+    assertFalse(FlashSuppressionPolicy.shouldUseCameraLock(cameraFlashBlockEnabled = false, hasCameraPermission = true))
+    assertFalse(FlashSuppressionPolicy.shouldUseCameraLock(cameraFlashBlockEnabled = true, hasCameraPermission = false))
+    assertTrue(FlashSuppressionPolicy.shouldUseCameraLock(cameraFlashBlockEnabled = true, hasCameraPermission = true))
+  }
 }

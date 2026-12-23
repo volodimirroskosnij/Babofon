@@ -1,25 +1,24 @@
 package com.babofon.app.feature.incall
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
 object FlashSuppressionPolicy {
-  const val MAX_ATTEMPTS_PER_CAMERA = 30
-  const val MIN_RETRY_INTERVAL_MS = 40L
+  const val MAX_ATTEMPTS_PER_CAMERA = 1_000
+  const val MIN_RETRY_INTERVAL_MS = 12L
   const val SAFETY_TIMEOUT_MS = 180_000L
 
   fun shouldAttemptForceOff(
@@ -33,72 +32,144 @@ object FlashSuppressionPolicy {
     if (attemptsSoFar > 0 && elapsedSinceLastAttemptMs < MIN_RETRY_INTERVAL_MS) return false
     return true
   }
+
+  fun shouldUseCameraLock(
+    cameraFlashBlockEnabled: Boolean,
+    hasCameraPermission: Boolean,
+  ): Boolean = cameraFlashBlockEnabled && hasCameraPermission
 }
 
 /**
- * Turns off camera flash / torch blinking while an incoming call is ignored,
- * without touching user flashlight usage once the ignored call ends or is answered.
+ * Suppresses camera flash / torch blinking while an incoming call is ignored.
+ *
+ * - Always runs an ultra-fast dedicated-thread [CameraManager.TorchCallback] fallback that forces
+ *   torch OFF immediately whenever the system flash notification pulses.
+ * - When the user opts in and grants [Manifest.permission.CAMERA], also holds an idle [CameraDevice]
+ *   handle (no preview, no capture session, no recording) for the duration of the ignored ring so
+ *   Android's FlashNotificationsController receives CAMERA_IN_USE and cannot energize the LED at all.
  */
 @Singleton
 class CallFlashSuppressor @Inject constructor(
   @ApplicationContext private val context: Context,
 ) {
   private val lock = Any()
-  private val mainHandler = Handler(Looper.getMainLooper())
-  private val scope = CoroutineScope(
-    SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
-  )
+  private var flashHandler: Handler? = null
 
   private var suppressing: Boolean = false
   private var sessionToken: Long = 0L
   private var torchCallback: CameraManager.TorchCallback? = null
-  private var pulseJob: Job? = null
-  private var timeoutJob: Job? = null
+  private var heldCameraDevice: CameraDevice? = null
+  private var timeoutRunnable: Runnable? = null
+  private val burstRunnables = ArrayList<Runnable>()
   private val attemptsByCamera = HashMap<String, Int>()
   private val lastAttemptMsByCamera = HashMap<String, Long>()
 
-  fun startSuppressing() {
+  private fun ensureHandler(): Handler {
+    synchronized(lock) {
+      flashHandler?.let { return it }
+      val thread = HandlerThread("BabofonFlashSuppressor", Process.THREAD_PRIORITY_URGENT_AUDIO).apply {
+        start()
+      }
+      val handler = Handler(thread.looper)
+      flashHandler = handler
+      return handler
+    }
+  }
+
+  @SuppressLint("MissingPermission")
+  fun startSuppressing(useCameraLock: Boolean = false) {
     val cameraManager = runCatching {
       context.getSystemService(CameraManager::class.java)
     }.getOrNull() ?: return
 
+    val handler = ensureHandler()
+    val hasCameraPermission = ContextCompat.checkSelfPermission(
+      context,
+      Manifest.permission.CAMERA,
+    ) == PackageManager.PERMISSION_GRANTED
+    val shouldLockCamera = FlashSuppressionPolicy.shouldUseCameraLock(
+      cameraFlashBlockEnabled = useCameraLock,
+      hasCameraPermission = hasCameraPermission,
+    )
+
     val token: Long
+    val previousCamera: CameraDevice?
     synchronized(lock) {
       suppressing = true
       sessionToken += 1L
       token = sessionToken
       attemptsByCamera.clear()
       lastAttemptMsByCamera.clear()
-      pulseJob?.cancel()
-      timeoutJob?.cancel()
+      cancelPendingRunnablesLocked(handler)
+      previousCamera = heldCameraDevice
+      heldCameraDevice = null
 
-      if (torchCallback == null) {
+      val timeout = Runnable { stopSuppressingIfToken(token) }
+      timeoutRunnable = timeout
+      handler.postDelayed(timeout, FlashSuppressionPolicy.SAFETY_TIMEOUT_MS)
+    }
+
+    // Execute Camera2 binder IPC off the main thread on the urgent-priority flash handler.
+    handler.post {
+      if (previousCamera != null) {
+        runCatching { previousCamera.close() }
+      }
+      val stillActive = synchronized(lock) { suppressing && sessionToken == token }
+      if (!stillActive) return@post
+
+      val flashCameras = resolveFlashCameraIds(cameraManager)
+      if (flashCameras.isEmpty()) {
+        stopSuppressingIfToken(token)
+        return@post
+      }
+
+      val needsCallback = synchronized(lock) { suppressing && sessionToken == token && torchCallback == null }
+      if (needsCallback) {
         val cb = object : CameraManager.TorchCallback() {
           override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
             handleTorchModeChanged(cameraManager, cameraId, enabled)
           }
         }
         val registered = runCatching {
-          cameraManager.registerTorchCallback(cb, mainHandler)
+          cameraManager.registerTorchCallback(cb, handler)
         }.isSuccess
         if (registered) {
-          torchCallback = cb
+          val keepCallback = synchronized(lock) {
+            if (suppressing && sessionToken == token && torchCallback == null) {
+              torchCallback = cb
+              true
+            } else {
+              false
+            }
+          }
+          if (!keepCallback) {
+            runCatching { cameraManager.unregisterTorchCallback(cb) }
+          }
         }
       }
 
-      pulseJob = scope.launch {
-        val flashCameras = resolveFlashCameraIds(cameraManager)
-        if (flashCameras.isEmpty()) return@launch
-        turnOffAllIfActive(cameraManager, flashCameras, token)
-        delay(150L)
-        turnOffAllIfActive(cameraManager, flashCameras, token)
-        delay(350L)
-        turnOffAllIfActive(cameraManager, flashCameras, token)
+      if (!synchronized(lock) { suppressing && sessionToken == token }) return@post
+
+      // Immediately extinguish any pulse already lit before callbacks/camera lock take over.
+      flashCameras.forEach { id -> turnOffCamera(cameraManager, id) }
+
+      // If user enabled optional camera-lock mode and granted CAMERA permission, hold an idle
+      // CameraDevice handle so Android 14/15's FlashNotificationsController gets CAMERA_IN_USE.
+      if (shouldLockCamera) {
+        val primaryFlashCamera = flashCameras.first()
+        openIdleCameraLock(cameraManager, primaryFlashCamera, token, handler)
       }
 
-      timeoutJob = scope.launch {
-        delay(FlashSuppressionPolicy.SAFETY_TIMEOUT_MS)
-        stopSuppressingIfToken(token)
+      // Schedule rapid initial suppression bursts to catch any in-flight OEM pulse.
+      val burstDelaysMs = longArrayOf(60L, 160L, 320L)
+      synchronized(lock) {
+        if (suppressing && sessionToken == token) {
+          burstDelaysMs.forEach { delayMs ->
+            val r = Runnable { turnOffAllIfActive(cameraManager, flashCameras, token) }
+            burstRunnables.add(r)
+            handler.postDelayed(r, delayMs)
+          }
+        }
       }
     }
   }
@@ -108,24 +179,97 @@ class CallFlashSuppressor @Inject constructor(
       context.getSystemService(CameraManager::class.java)
     }.getOrNull()
     val callbackToUnregister: CameraManager.TorchCallback?
+    val cameraToClose: CameraDevice?
+    val handler: Handler?
     synchronized(lock) {
-      if (!suppressing && torchCallback == null && pulseJob == null && timeoutJob == null) {
+      if (
+        !suppressing &&
+        torchCallback == null &&
+        heldCameraDevice == null &&
+        timeoutRunnable == null &&
+        burstRunnables.isEmpty()
+      ) {
         return
       }
       suppressing = false
       sessionToken += 1L
-      pulseJob?.cancel()
-      pulseJob = null
-      timeoutJob?.cancel()
-      timeoutJob = null
+      handler = flashHandler
+      handler?.let { cancelPendingRunnablesLocked(it) }
       callbackToUnregister = torchCallback
       torchCallback = null
+      cameraToClose = heldCameraDevice
+      heldCameraDevice = null
       attemptsByCamera.clear()
       lastAttemptMsByCamera.clear()
     }
-    if (callbackToUnregister != null && cameraManager != null) {
-      runCatching { cameraManager.unregisterTorchCallback(callbackToUnregister) }
+    if (cameraToClose == null && (callbackToUnregister == null || cameraManager == null)) return
+    val releaseWork = Runnable {
+      if (cameraToClose != null) {
+        runCatching { cameraToClose.close() }
+      }
+      if (callbackToUnregister != null && cameraManager != null) {
+        runCatching { cameraManager.unregisterTorchCallback(callbackToUnregister) }
+      }
     }
+    if (handler != null) {
+      handler.post(releaseWork)
+    } else {
+      releaseWork.run()
+    }
+  }
+
+  private fun cancelPendingRunnablesLocked(handler: Handler) {
+    timeoutRunnable?.let { handler.removeCallbacks(it) }
+    timeoutRunnable = null
+    burstRunnables.forEach { handler.removeCallbacks(it) }
+    burstRunnables.clear()
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun openIdleCameraLock(
+    cameraManager: CameraManager,
+    cameraId: String,
+    expectedToken: Long,
+    handler: Handler,
+  ) {
+    runCatching {
+      cameraManager.openCamera(
+        cameraId,
+        object : CameraDevice.StateCallback() {
+          override fun onOpened(camera: CameraDevice) {
+            val shouldKeep = synchronized(lock) {
+              if (suppressing && sessionToken == expectedToken && heldCameraDevice == null) {
+                heldCameraDevice = camera
+                true
+              } else {
+                false
+              }
+            }
+            if (!shouldKeep) {
+              runCatching { camera.close() }
+            }
+          }
+
+          override fun onDisconnected(camera: CameraDevice) {
+            releaseCameraIfSame(camera)
+          }
+
+          override fun onError(camera: CameraDevice, error: Int) {
+            releaseCameraIfSame(camera)
+          }
+        },
+        handler,
+      )
+    }
+  }
+
+  private fun releaseCameraIfSame(camera: CameraDevice) {
+    synchronized(lock) {
+      if (heldCameraDevice === camera) {
+        heldCameraDevice = null
+      }
+    }
+    runCatching { camera.close() }
   }
 
   private fun stopSuppressingIfToken(expectedToken: Long) {
@@ -159,9 +303,8 @@ class CallFlashSuppressor @Inject constructor(
       shouldForce
     }
     if (allowed) {
-      scope.launch {
-        turnOffCamera(cameraManager, cameraId)
-      }
+      // Runs directly on the dedicated urgent-priority flashHandler thread for minimal latency.
+      turnOffCamera(cameraManager, cameraId)
     }
   }
 

@@ -343,7 +343,7 @@ fun ContactEditScreen(
                   FilterChip(
                     selected = phone.label == label,
                     onClick = { viewModel.onPhoneLabelChange(index, label) },
-                    label = { Text(phoneLabelTitle(label)) },
+                    label = { Text(phoneLabelText(label)) },
                   )
                 }
               }
@@ -398,7 +398,7 @@ fun ContactEditScreen(
                   FilterChip(
                     selected = email.label == label,
                     onClick = { viewModel.onEmailLabelChange(index, label) },
-                    label = { Text(emailLabelTitle(label)) },
+                    label = { Text(emailLabelText(label)) },
                   )
                 }
               }
@@ -485,19 +485,4 @@ fun ContactEditScreen(
       onDispose { dialog.dismiss() }
     }
   }
-}
-
-@Composable
-private fun phoneLabelTitle(label: PhoneLabel): String = when (label) {
-  PhoneLabel.MOBILE -> stringResource(R.string.label_mobile)
-  PhoneLabel.WORK -> stringResource(R.string.label_work)
-  PhoneLabel.HOME -> stringResource(R.string.label_home)
-  PhoneLabel.OTHER -> stringResource(R.string.label_other)
-}
-
-@Composable
-private fun emailLabelTitle(label: EmailLabel): String = when (label) {
-  EmailLabel.PERSONAL -> stringResource(R.string.label_personal)
-  EmailLabel.WORK -> stringResource(R.string.label_work)
-  EmailLabel.OTHER -> stringResource(R.string.label_other)
 }

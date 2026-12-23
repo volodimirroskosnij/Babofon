@@ -8,14 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.babofon.app.core.di.ApplicationScope
+import com.babofon.app.core.di.IoDispatcher
 import com.babofon.app.ui.theme.RemoteThemePack
 import com.babofon.app.ui.theme.ThemePackRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,15 +57,14 @@ sealed interface ApkDownloadResult {
 @Singleton
 class GitHubUpdateRepository @Inject constructor(
   @ApplicationContext private val context: Context,
+  @ApplicationScope private val repoScope: CoroutineScope,
+  @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
   companion object {
     private const val MAX_REDIRECT_HOPS = 5
     private const val MAX_APK_BYTES = 80L * 1024L * 1024L
   }
 
-  private val repoScope = CoroutineScope(
-    SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
-  )
   private val themesFile: File by lazy {
     File(File(context.filesDir, "themes").apply { mkdirs() }, "remote_themes.json")
   }
@@ -84,7 +83,7 @@ class GitHubUpdateRepository @Inject constructor(
   val remoteThemeCacheLoaded: StateFlow<Boolean> = _remoteThemeCacheLoaded.asStateFlow()
 
   init {
-    repoScope.launch {
+    repoScope.launch(ioDispatcher) {
       _remoteThemePacks.value = loadCachedThemePacks()
       _remoteThemeCacheLoaded.value = true
     }
@@ -162,7 +161,7 @@ class GitHubUpdateRepository @Inject constructor(
       if (signingInfo.hasMultipleSigners()) {
         signingInfo.apkContentsSigners
       } else {
-        signingInfo.signingCertificateHistory
+        signingInfo.signingCertificateHistory ?: signingInfo.apkContentsSigners
       }
     } else {
       @Suppress("DEPRECATION")
@@ -199,7 +198,7 @@ class GitHubUpdateRepository @Inject constructor(
     return null
   }
 
-  suspend fun findVerifiedCachedApkUri(): Uri? = withContext(Dispatchers.IO) {
+  suspend fun findVerifiedCachedApkUri(): Uri? = withContext(ioDispatcher) {
     apkMutex.withLock {
       val cached = File(updatesDir, "babofon-update.apk")
       if (!cached.isFile || cached.length() <= 0L) return@withLock null
@@ -215,7 +214,10 @@ class GitHubUpdateRepository @Inject constructor(
   }
 
   fun installedVersionName(): String =
-    currentPackageInfo()?.versionName ?: "0.4.0"
+    currentPackageInfo()?.versionName ?: "0.5.0"
+
+  fun installedVersionCode(): Long =
+    currentPackageInfo()?.let { packageLongVersionCode(it) } ?: 500L
 
   fun isUpdatedOverExistingInstall(): Boolean =
     currentPackageInfo()?.let { it.lastUpdateTime > it.firstInstallTime } == true
@@ -234,18 +236,31 @@ class GitHubUpdateRepository @Inject constructor(
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-  suspend fun checkLatestAppRelease(repoSlug: String = DEFAULT_GITHUB_REPO): ReleaseCheckResult = withContext(Dispatchers.IO) {
+  suspend fun checkLatestAppRelease(repoSlug: String = DEFAULT_GITHUB_REPO): ReleaseCheckResult = withContext(ioDispatcher) {
     val cleanRepo = repoSlug.trim()
     if (!GitHubUpdateCodec.isValidRepoSlug(cleanRepo)) {
       return@withContext ReleaseCheckResult.Failed("Invalid GitHub repository format (expected owner/repo)")
     }
-    val url = "https://api.github.com/repos/$cleanRepo/releases/latest"
-    val bodyResult = fetchSmallText(url, maxBytes = 1024 * 1024, acceptHeader = "application/vnd.github+json")
-    val jsonRaw = bodyResult.getOrElse { err ->
-      return@withContext ReleaseCheckResult.Failed(err.message ?: "Network error")
+    // Primary: static releases/latest.json via raw.githubusercontent.com CDN (no 60 req/hr API rate limit)
+    val cacheBuster = System.currentTimeMillis()
+    val rawUrl = "https://raw.githubusercontent.com/$cleanRepo/main/releases/latest.json?cb=$cacheBuster"
+    val rawResult = fetchSmallText(rawUrl, maxBytes = 256 * 1024, acceptHeader = "application/json")
+    val staticRelease = rawResult.getOrNull()
+      ?.let(GitHubUpdateCodec::parseLatestRelease)
+      ?.takeIf { !it.apkDownloadUrl.isNullOrBlank() && !it.sha256DownloadUrl.isNullOrBlank() }
+
+    // Safety fallback: official GitHub REST API if static manifest is temporarily unavailable or invalid
+    val release = staticRelease ?: run {
+      val apiUrl = "https://api.github.com/repos/$cleanRepo/releases/latest"
+      val apiResult = fetchSmallText(apiUrl, maxBytes = 1024 * 1024, acceptHeader = "application/vnd.github+json")
+      apiResult.getOrNull()?.let(GitHubUpdateCodec::parseLatestRelease)
+        ?: return@withContext ReleaseCheckResult.Failed(
+          apiResult.exceptionOrNull()?.message
+            ?: rawResult.exceptionOrNull()?.message
+            ?: "Invalid release metadata from GitHub",
+        )
     }
-    val release = GitHubUpdateCodec.parseLatestRelease(jsonRaw)
-      ?: return@withContext ReleaseCheckResult.Failed("Invalid release metadata from GitHub")
+
     val installed = installedVersionName()
     if (GitHubUpdateCodec.isNewerVersion(release.versionName, installed)) {
       ReleaseCheckResult.UpdateAvailable(release = release)
@@ -254,7 +269,7 @@ class GitHubUpdateRepository @Inject constructor(
     }
   }
 
-  suspend fun fetchAndCacheThemePacks(repoSlug: String = DEFAULT_GITHUB_REPO): ResourceSyncResult = withContext(Dispatchers.IO) {
+  suspend fun fetchAndCacheThemePacks(repoSlug: String = DEFAULT_GITHUB_REPO): ResourceSyncResult = withContext(ioDispatcher) {
     val cleanRepo = repoSlug.trim()
     if (!GitHubUpdateCodec.isValidRepoSlug(cleanRepo)) {
       return@withContext ResourceSyncResult.Failed("Invalid GitHub repository format (expected owner/repo)")
@@ -300,7 +315,7 @@ class GitHubUpdateRepository @Inject constructor(
   suspend fun downloadAndVerifyApk(
     release: GitHubReleaseInfo,
     onProgress: (Float) -> Unit = {},
-  ): ApkDownloadResult = withContext(Dispatchers.IO) {
+  ): ApkDownloadResult = withContext(ioDispatcher) {
     val apkUrl = release.apkDownloadUrl
       ?: return@withContext ApkDownloadResult.Failed("Release contains no .apk asset")
     if (!GitHubUpdateCodec.isAllowedGitHubUrl(apkUrl)) {

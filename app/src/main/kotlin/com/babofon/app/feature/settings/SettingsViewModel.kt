@@ -1,18 +1,26 @@
 package com.babofon.app.feature.settings
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.babofon.app.core.common.AppLocaleManager
+import com.babofon.app.core.common.DiagnosticsReportBuilder
 import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.datastore.UserSettings
+import com.babofon.app.core.di.IoDispatcher
 import com.babofon.app.core.model.AppLanguage
 import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.permissions.PermissionOverviewState
 import com.babofon.app.core.permissions.PermissionsManager
 import com.babofon.app.data.blocklist.BlocklistRepository
+import com.babofon.app.data.editor.ScreenLayoutRepository
 import com.babofon.app.data.updates.ApkDownloadResult
 import com.babofon.app.data.updates.DEFAULT_GITHUB_REPO
 import com.babofon.app.data.updates.DEFAULT_GITHUB_URL
@@ -23,11 +31,14 @@ import com.babofon.app.data.updates.ReleaseCheckResult
 import com.babofon.app.data.updates.ResourceSyncResult
 import com.babofon.app.ui.theme.RemoteThemePack
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,7 +47,7 @@ import javax.inject.Inject
 
 @Immutable
 data class SettingsUpdateUiState(
-  val installedVersion: String = "0.4.0",
+  val installedVersion: String = "0.5.0",
   val isCheckingRelease: Boolean = false,
   val isSyncingResources: Boolean = false,
   val isDownloadingApk: Boolean = false,
@@ -52,11 +63,14 @@ data class SettingsUpdateUiState(
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+  @ApplicationContext private val context: Context,
   private val appLocaleManager: AppLocaleManager,
   private val preferences: AppPreferences,
+  private val screenLayoutRepository: ScreenLayoutRepository,
   private val permissionsManager: PermissionsManager,
   private val gitHubUpdateRepository: GitHubUpdateRepository,
   private val blocklistRepository: BlocklistRepository,
+  @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
   val userSettings: StateFlow<UserSettings> = preferences.settingsFlow.stateIn(
@@ -72,6 +86,12 @@ class SettingsViewModel @Inject constructor(
 
   private val _currentLanguage = MutableStateFlow(AppLanguage.SYSTEM)
   val currentLanguage: StateFlow<AppLanguage> = _currentLanguage.asStateFlow()
+
+  private val _hasCameraPermission = MutableStateFlow(false)
+  val hasCameraPermission: StateFlow<Boolean> = _hasCameraPermission.asStateFlow()
+
+  private val _powerButtonEndsCallEnabled = MutableStateFlow(false)
+  val powerButtonEndsCallEnabled: StateFlow<Boolean> = _powerButtonEndsCallEnabled.asStateFlow()
 
   private val _updateState = MutableStateFlow(
     SettingsUpdateUiState(installedVersion = gitHubUpdateRepository.installedVersionName()),
@@ -89,8 +109,18 @@ class SettingsViewModel @Inject constructor(
       if (permSnapshot.isDefaultDialer || permSnapshot.isDefaultSms) {
         blocklistRepository.ensureKeysObserverStarted()
       }
-      val (lang, isUk) = withContext(Dispatchers.IO) {
+      val (lang, isUk) = withContext(ioDispatcher) {
         appLocaleManager.readCurrentLanguage() to appLocaleManager.isUkrainianActive()
+      }
+      val (hasCam, powerEndsCall) = withContext(ioDispatcher) {
+        val cam = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        val powerEnds = runCatching {
+          Settings.Secure.getInt(context.contentResolver, "incall_power_button_behavior", 1) == 2
+        }.getOrDefault(false)
+        cam to powerEnds
       }
       val cachedReadyApk = if (_updateState.value.readyApkUri == null && !_updateState.value.isDownloadingApk) {
         gitHubUpdateRepository.findVerifiedCachedApkUri()
@@ -98,6 +128,8 @@ class SettingsViewModel @Inject constructor(
         _updateState.value.readyApkUri
       }
       _currentLanguage.value = lang
+      _hasCameraPermission.value = hasCam
+      _powerButtonEndsCallEnabled.value = powerEndsCall
       _updateState.update { it.copy(isUkrainian = isUk, readyApkUri = cachedReadyApk) }
     }
   }
@@ -118,10 +150,44 @@ class SettingsViewModel @Inject constructor(
     viewModelScope.launch { preferences.setSilentUnknownCallersEnabled(enabled) }
   }
 
+  fun setCameraFlashBlockEnabled(enabled: Boolean) {
+    viewModelScope.launch { preferences.setCameraFlashBlockEnabled(enabled) }
+  }
+
+  fun onCameraPermissionResult(granted: Boolean) {
+    _hasCameraPermission.value = granted
+    viewModelScope.launch {
+      preferences.setCameraFlashBlockEnabled(granted)
+    }
+  }
+
+  fun accessibilitySettingsIntent(): Intent =
+    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+
+  fun buildDiagnosticsReport(onReady: (String) -> Unit) {
+    viewModelScope.launch {
+      val report = withContext(ioDispatcher) {
+        val perms = permissionsManager.snapshotAsync()
+        val settings = preferences.settingsFlow.first()
+        val incomingLayout = screenLayoutRepository.getIncomingCallLayout()
+        val snapshot = DiagnosticsReportBuilder.collectSnapshot(
+          context = context,
+          appVersionName = gitHubUpdateRepository.installedVersionName(),
+          appVersionCode = gitHubUpdateRepository.installedVersionCode(),
+          permissions = perms,
+          settings = settings,
+          incomingLayout = incomingLayout,
+        )
+        DiagnosticsReportBuilder.formatReport(snapshot)
+      }
+      onReady(report)
+    }
+  }
+
   fun setLanguage(language: AppLanguage, onNeedRecreate: () -> Unit = {}) {
     _currentLanguage.value = language
     viewModelScope.launch {
-      val needsRecreate = withContext(Dispatchers.IO) {
+      val needsRecreate = withContext(ioDispatcher) {
         appLocaleManager.setLanguage(language)
       }
       if (needsRecreate) {
@@ -163,13 +229,19 @@ class SettingsViewModel @Inject constructor(
             isError = false,
           )
         }
-        is ReleaseCheckResult.Failed -> _updateState.update {
-          it.copy(
-            isCheckingRelease = false,
-            statusCode = "ERROR",
-            statusArg = res.reason,
-            isError = true,
+        is ReleaseCheckResult.Failed -> {
+          DiagnosticsReportBuilder.recordNonFatalEvent(
+            "UpdateCheck",
+            DiagnosticsReportBuilder.sanitizeErrorCode(res.reason),
           )
+          _updateState.update {
+            it.copy(
+              isCheckingRelease = false,
+              statusCode = "ERROR",
+              statusArg = res.reason,
+              isError = true,
+            )
+          }
         }
       }
     }
@@ -187,7 +259,7 @@ class SettingsViewModel @Inject constructor(
       )
     }
     viewModelScope.launch {
-      val isUk = withContext(Dispatchers.IO) { appLocaleManager.isUkrainianActive() }
+      val isUk = withContext(ioDispatcher) { appLocaleManager.isUkrainianActive() }
       when (val res = gitHubUpdateRepository.fetchAndCacheThemePacks(DEFAULT_GITHUB_REPO)) {
         is ResourceSyncResult.Updated -> {
           val summary = if (isUk) res.summaryUk else res.summaryEn

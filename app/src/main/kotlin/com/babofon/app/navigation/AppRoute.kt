@@ -7,6 +7,8 @@ sealed class AppRoute(val route: String) {
   object MainTabs : AppRoute("main_tabs")
   object Settings : AppRoute("settings")
   object Customization : AppRoute("customization")
+  object InterfaceEditor : AppRoute("interface_editor")
+  object IncomingCallEditor : AppRoute("incoming_call_editor")
   object Blocklist : AppRoute("blocklist")
   object Backup : AppRoute("backup")
 

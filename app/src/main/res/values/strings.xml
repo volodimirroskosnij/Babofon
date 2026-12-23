@@ -345,7 +345,7 @@
     <string name="app_whats_new_title">What\'s new in v%1$s</string>
     <string name="whats_new_ok">Got it</string>
     <string name="github_update_confirm_message">Version v%1$s is ready to download and install.</string>
-    <string name="app_whats_new_fallback">• Ignoring a call now turns off camera flashlight blinking, suppresses missed-call notifications, and marks the call as Ignored in history\n• Added Silent mode for unknown callers and optional AES-256-GCM password encryption for backups\n• Hardened APK updates, backup security, and CI/CD, and fixed call, SMS, and contact bugs</string>
+    <string name="app_whats_new_fallback">• Added Interface Editor for the incoming call screen: drag buttons anywhere, adjust size and colors, apply presets, or hide Ignore\n• Upgraded Android 15 flash suppression (urgent thread + optional Camera lock) and Android 16 call protection (power-button warning)\n• Redesigned scrollable What\'s New dialog, added Diagnostics report, and switched to rate-limit-free static update checks\n• Modernized core architecture (Kotlin 2.1, API 35, Room v8, modular structure) and fixed bugs</string>
     <string name="github_update_available">Update available: v%1$s</string>
     <string name="github_update_dialog_title">Update v%1$s</string>
     <string name="github_update_download_btn">Download &amp; Install</string>
@@ -354,4 +354,41 @@
     <string name="github_update_unknown_sources_needed">Allow installing updates from this app in system settings, then tap Install again.</string>
     <string name="github_update_no_apk">This GitHub release has no attached .apk file.</string>
     <string name="github_error_prefix">GitHub error: %1$s</string>
+
+    <!-- Interface Editor & Call Hardware Controls -->
+    <string name="interface_editor_title">Interface editor</string>
+    <string name="interface_editor_entry_desc">Drag, resize, and recolor buttons on app screens</string>
+    <string name="interface_editor_hub_subtitle">Choose a screen to customize its layout, button sizes, and colors.</string>
+    <string name="interface_editor_available_screens">Available screens</string>
+    <string name="interface_editor_incoming_call_title">Incoming call screen</string>
+    <string name="interface_editor_incoming_call_desc">Position, size, colors, labels, and Ignore button visibility</string>
+    <string name="interface_editor_future_note">More editable screens will be added here in future updates while keeping your saved layouts.</string>
+    <string name="interface_editor_sample_caller">Olena</string>
+    <string name="interface_editor_drag_hint">Drag buttons anywhere on screen • Tap a button to change size and color</string>
+    <string name="interface_editor_style_btn">Style</string>
+    <string name="interface_editor_presets_btn">Presets</string>
+    <string name="interface_editor_presets_title">Quick layouts</string>
+    <string name="interface_editor_preset_answer_left">Answer left</string>
+    <string name="interface_editor_preset_decline_left">Decline left</string>
+    <string name="interface_editor_preset_large">Large buttons</string>
+    <string name="interface_editor_preset_vertical">Vertical</string>
+    <string name="interface_editor_selected_btn">Button: %1$s</string>
+    <string name="interface_editor_size_label">Size</string>
+    <string name="interface_editor_color_label">Color</string>
+    <string name="interface_editor_custom_color">Custom color</string>
+    <string name="interface_editor_hide_custom_color">Hide palette</string>
+    <string name="interface_editor_brightness_label">Brightness</string>
+    <string name="interface_editor_show_labels">Show labels under buttons</string>
+    <string name="interface_editor_show_ignore_btn">Show Ignore button</string>
+    <string name="settings_camera_flash_block_title">Full flashlight block on Ignore</string>
+    <string name="settings_camera_flash_block_desc">Temporarily holds the rear camera idle (no recording) while a call is ignored to stop Android 14–15 flash blinking. Requires Camera permission.</string>
+    <string name="settings_power_ends_call_warning_title">Power button ends call is ON</string>
+    <string name="settings_power_ends_call_warning_desc">Android Accessibility has \"Power button ends call\" enabled, which drops active calls when locking the screen. Turn it off in Accessibility settings.</string>
+    <string name="settings_power_ends_call_open_btn">Open Accessibility settings</string>
+    <string name="settings_diagnostics_section">Diagnostics</string>
+    <string name="settings_diagnostics_desc">Technical report (device, Android version, roles, permissions, call settings) with zero personal data — no phone numbers, contacts, or SMS.</string>
+    <string name="settings_diagnostics_copy_btn">Copy</string>
+    <string name="settings_diagnostics_share_btn">Share</string>
+    <string name="settings_diagnostics_copied">Diagnostics copied to clipboard.</string>
+    <string name="settings_diagnostics_share_title">Babofon Diagnostics</string>
 </resources>

@@ -1,7 +1,5 @@
 package com.babofon.app.core.model
 
-import androidx.compose.runtime.Immutable
-
 enum class ThemeMode {
   SYSTEM,
   LIGHT,
@@ -28,7 +26,6 @@ enum class CallDirection {
   IGNORED,
 }
 
-@Immutable
 data class FavoriteContactUi(
   val id: Long,
   val displayName: String,
@@ -36,7 +33,6 @@ data class FavoriteContactUi(
   val photoUri: String? = null,
 )
 
-@Immutable
 data class ContactRowUi(
   val id: Long,
   val displayName: String,

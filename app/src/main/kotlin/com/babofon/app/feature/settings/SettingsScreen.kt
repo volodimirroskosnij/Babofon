@@ -1,10 +1,9 @@
 package com.babofon.app.feature.settings
 
-import android.content.Intent
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,27 +16,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,12 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -73,6 +64,7 @@ import com.babofon.app.ui.theme.ThemePackRegistry
 fun SettingsScreen(
   onBackClick: () -> Unit,
   onOpenCustomization: () -> Unit,
+  onOpenInterfaceEditor: () -> Unit,
   onOpenBlocklist: () -> Unit,
   onOpenBackup: () -> Unit,
   viewModel: SettingsViewModel = hiltViewModel(),
@@ -81,11 +73,29 @@ fun SettingsScreen(
   val remotePacks by viewModel.remotePacks.collectAsStateWithLifecycle()
   val permissions by viewModel.permissions.collectAsStateWithLifecycle()
   val language by viewModel.currentLanguage.collectAsStateWithLifecycle()
+  val hasCameraPermission by viewModel.hasCameraPermission.collectAsStateWithLifecycle()
+  val powerButtonEndsCallEnabled by viewModel.powerButtonEndsCallEnabled.collectAsStateWithLifecycle()
   val updateState by viewModel.updateState.collectAsStateWithLifecycle()
   val lifecycleOwner = LocalLifecycleOwner.current
   val context = LocalContext.current
 
   var pendingInstallPromptNote by rememberSaveable { mutableStateOf(false) }
+
+  val cameraPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    viewModel.onCameraPermissionResult(granted)
+  }
+
+  val onToggleCameraFlashBlock: (Boolean) -> Unit = { wantEnabled ->
+    if (!wantEnabled) {
+      viewModel.setCameraFlashBlockEnabled(false)
+    } else if (hasCameraPermission) {
+      viewModel.setCameraFlashBlockEnabled(true)
+    } else {
+      cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+  }
 
   val handleApkInstall: (Uri) -> Unit = { apkUri ->
     if (!viewModel.canRequestPackageInstalls()) {
@@ -176,6 +186,48 @@ fun SettingsScreen(
             )
             Text(
               text = stringResource(R.string.customization_entry_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+          containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(18.dp))
+          .clickable(onClick = onOpenInterfaceEditor),
+      ) {
+        Row(
+          modifier = Modifier.padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(44.dp),
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.ic_edit),
+              contentDescription = null,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = stringResource(R.string.interface_editor_title),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = stringResource(R.string.interface_editor_entry_desc),
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -303,6 +355,81 @@ fun SettingsScreen(
         }
       }
 
+      SettingsCard {
+        val cameraFlashActive = settings.cameraFlashBlockEnabled && hasCameraPermission
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onToggleCameraFlashBlock(!cameraFlashActive) }
+            .padding(vertical = 2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.settings_camera_flash_block_title),
+              style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+              text = stringResource(R.string.settings_camera_flash_block_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = cameraFlashActive,
+            onCheckedChange = onToggleCameraFlashBlock,
+          )
+        }
+      }
+
+      if (powerButtonEndsCallEnabled) {
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+          ),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                painter = painterResource(R.drawable.ic_warning),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text = stringResource(R.string.settings_power_ends_call_warning_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            }
+            Text(
+              text = stringResource(R.string.settings_power_ends_call_warning_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            OutlinedButton(
+              onClick = { runCatching { context.startActivity(viewModel.accessibilitySettingsIntent()) } },
+            ) {
+              Text(stringResource(R.string.settings_power_ends_call_open_btn))
+            }
+          }
+        }
+      }
+
       SectionHeader(stringResource(R.string.nav_messages))
 
       SettingsCard {
@@ -403,116 +530,19 @@ fun SettingsScreen(
 
       SectionHeader(stringResource(R.string.settings_updates_section))
 
-      SettingsCard {
-        Text(
-          text = stringResource(R.string.github_installed_version, updateState.installedVersion),
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable {
-              runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(viewModel.repositoryUrl)))
-              }
-            },
-        ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-          ) {
-            Text(
-              text = stringResource(R.string.github_repo_link_label),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-              text = viewModel.repositoryUrl,
-              style = MaterialTheme.typography.bodyMedium.copy(
-                textDecoration = TextDecoration.Underline,
-              ),
-              color = MaterialTheme.colorScheme.primary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Button(
-            onClick = viewModel::checkGitHubUpdates,
-            enabled = !updateState.isCheckingRelease && !updateState.isDownloadingApk,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            if (updateState.isCheckingRelease) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary,
-              )
-              Spacer(Modifier.width(6.dp))
-            }
-            Text(
-              text = stringResource(
-                if (updateState.isCheckingRelease) R.string.github_checking_updates else R.string.github_check_updates_btn,
-              ),
-              maxLines = 1,
-              softWrap = false,
-            )
-          }
-          val readyCachedUri = updateState.readyApkUri
-          if (readyCachedUri != null && updateState.availableRelease == null) {
-            Button(
-              onClick = { handleApkInstall(readyCachedUri) },
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = stringResource(R.string.github_update_install_btn),
-                maxLines = 1,
-                softWrap = false,
-              )
-            }
-          }
-          OutlinedButton(
-            onClick = viewModel::syncResourcesFromGitHub,
-            enabled = !updateState.isSyncingResources,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            if (updateState.isSyncingResources) {
-              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-              Spacer(Modifier.width(6.dp))
-            }
-            Text(
-              text = stringResource(
-                if (updateState.isSyncingResources) R.string.github_resources_syncing else R.string.github_resources_sync_btn,
-              ),
-              maxLines = 1,
-              softWrap = false,
-            )
-          }
-        }
+      SettingsUpdatesCard(
+        updateState = updateState,
+        repositoryUrl = viewModel.repositoryUrl,
+        onCheckUpdates = viewModel::checkGitHubUpdates,
+        onSyncResources = viewModel::syncResourcesFromGitHub,
+        onInstallCachedApk = handleApkInstall,
+      )
 
-        val statusMessage = when (updateState.statusCode) {
-          "IN_PROGRESS" -> stringResource(R.string.github_in_progress)
-          "UPDATE_AVAILABLE" -> stringResource(R.string.github_update_available, updateState.statusArg.orEmpty())
-          "ERROR" -> stringResource(R.string.github_error_prefix, updateState.statusArg.orEmpty())
-          else -> null
-        }
-        if (statusMessage != null) {
-          Text(
-            text = statusMessage,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (updateState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-          )
-        }
-      }
+      SectionHeader(stringResource(R.string.settings_diagnostics_section))
+
+      SettingsDiagnosticsCard(
+        onBuildDiagnosticsReport = viewModel::buildDiagnosticsReport,
+      )
 
       Spacer(Modifier.height(12.dp))
     }
@@ -520,81 +550,15 @@ fun SettingsScreen(
 
   val release = updateState.availableRelease
   if (release != null) {
-    AlertDialog(
-      onDismissRequest = {
-        if (!updateState.isDownloadingApk) {
-          pendingInstallPromptNote = false
-          viewModel.dismissReleaseDialog()
-        }
-      },
-      title = { Text(stringResource(R.string.github_update_dialog_title, release.versionName)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text(
-            text = stringResource(R.string.github_update_confirm_message, release.versionName),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          if (release.apkDownloadUrl == null) {
-            Text(
-              text = stringResource(R.string.github_update_no_apk),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.error,
-            )
-          }
-          if (updateState.isDownloadingApk) {
-            val pct = (updateState.downloadProgress * 100f).toInt().coerceIn(0, 100)
-            LinearProgressIndicator(
-              progress = updateState.downloadProgress,
-              modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-              text = stringResource(R.string.github_update_downloading, pct),
-              style = MaterialTheme.typography.labelMedium,
-            )
-          }
-          if (pendingInstallPromptNote) {
-            Text(
-              text = stringResource(R.string.github_update_unknown_sources_needed),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
-          }
-          if (updateState.isError && updateState.statusCode == "ERROR" && !updateState.statusArg.isNullOrBlank()) {
-            Text(
-              text = stringResource(R.string.github_error_prefix, updateState.statusArg.orEmpty()),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.error,
-            )
-          }
-        }
-      },
-      confirmButton = {
-        val readyUri = updateState.readyApkUri
-        when {
-          readyUri != null -> TextButton(
-            onClick = { handleApkInstall(readyUri) },
-          ) {
-            Text(stringResource(R.string.github_update_install_btn))
-          }
-          release.apkDownloadUrl != null -> TextButton(
-            enabled = !updateState.isDownloadingApk,
-            onClick = { viewModel.downloadAvailableApk(handleApkInstall) },
-          ) {
-            Text(stringResource(R.string.github_update_download_btn))
-          }
-        }
-      },
-      dismissButton = {
-        TextButton(
-          enabled = !updateState.isDownloadingApk,
-          onClick = {
-            pendingInstallPromptNote = false
-            viewModel.dismissReleaseDialog()
-          },
-        ) {
-          Text(stringResource(R.string.contact_cancel))
-        }
+    GitHubReleaseUpdateDialog(
+      release = release,
+      updateState = updateState,
+      pendingInstallPromptNote = pendingInstallPromptNote,
+      onDownload = { viewModel.downloadAvailableApk(handleApkInstall) },
+      onInstall = handleApkInstall,
+      onDismiss = {
+        pendingInstallPromptNote = false
+        viewModel.dismissReleaseDialog()
       },
     )
   }
@@ -620,7 +584,7 @@ private fun SectionHeader(title: String) {
 }
 
 @Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
+internal fun SettingsCard(content: @Composable () -> Unit) {
   Card(
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(

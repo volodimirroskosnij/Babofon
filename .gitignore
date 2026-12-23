@@ -20,3 +20,6 @@ captures/
 keystore.properties
 signing/
 .DS_Store
+__pycache__/
+*.pyc
+tools/emulator/BabofonEmulatorPanel

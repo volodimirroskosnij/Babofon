@@ -28,4 +28,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Babofon"
 
-include(":app")
+include(":app", ":core:model", ":core:editor")

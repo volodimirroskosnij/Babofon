@@ -9,6 +9,7 @@ import com.babofon.app.data.local.BlockedContactDao
 import com.babofon.app.data.local.ContactCacheDao
 import com.babofon.app.data.local.ContactPhoneDao
 import com.babofon.app.data.local.IgnoredCallHistoryDao
+import com.babofon.app.data.local.ScreenLayoutDao
 import com.babofon.app.data.local.SmsSendProgressDao
 import com.babofon.app.data.local.SmsThreadMetaDao
 import dagger.Module
@@ -40,9 +41,17 @@ object DatabaseModule {
   }
 
   val MIGRATION_6_7 = object : Migration(6, 7) {
-    override fun migrate(database: SupportSQLiteDatabase) {
-      database.execSQL(
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
         "CREATE TABLE IF NOT EXISTS `ignored_call_history` (`call_log_id` INTEGER NOT NULL, `created_at_millis` INTEGER NOT NULL, PRIMARY KEY(`call_log_id`))",
+      )
+    }
+  }
+
+  val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `screen_layouts` (`screen_id` TEXT NOT NULL, `config_json` TEXT NOT NULL, `updated_at_millis` INTEGER NOT NULL, PRIMARY KEY(`screen_id`))",
       )
     }
   }
@@ -51,7 +60,7 @@ object DatabaseModule {
   @Singleton
   fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
     Room.databaseBuilder(context, AppDatabase::class.java, "android_fon.db")
-      .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+      .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
       .build()
 
   @Provides
@@ -71,4 +80,7 @@ object DatabaseModule {
 
   @Provides
   fun provideIgnoredCallHistoryDao(db: AppDatabase): IgnoredCallHistoryDao = db.ignoredCallHistoryDao()
+
+  @Provides
+  fun provideScreenLayoutDao(db: AppDatabase): ScreenLayoutDao = db.screenLayoutDao()
 }

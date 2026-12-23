@@ -206,3 +206,15 @@ interface IgnoredCallHistoryDao {
   @Query("DELETE FROM ignored_call_history WHERE created_at_millis < :cutoffMillis")
   suspend fun deleteOlderThan(cutoffMillis: Long)
 }
+
+@Dao
+interface ScreenLayoutDao {
+  @Query("SELECT * FROM screen_layouts WHERE screen_id = :screenId LIMIT 1")
+  fun observeById(screenId: String): Flow<ScreenLayoutEntity?>
+
+  @Query("SELECT * FROM screen_layouts WHERE screen_id = :screenId LIMIT 1")
+  suspend fun getById(screenId: String): ScreenLayoutEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(entity: ScreenLayoutEntity)
+}

@@ -81,18 +81,19 @@ class AppLocaleManager @Inject constructor(
       }
       return false
     }
+    val tag = language.tag
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val prev = prefs.getString(KEY_LANGUAGE_TAG, null)
-    if (prev == language.tag) return false
+    if (prev == tag) return false
     prefs.edit().apply {
-      if (language.tag == null) {
+      if (tag == null) {
         remove(KEY_LANGUAGE_TAG)
       } else {
-        putString(KEY_LANGUAGE_TAG, language.tag)
+        putString(KEY_LANGUAGE_TAG, tag)
       }
     }.apply()
-    if (language.tag != null) {
-      Locale.setDefault(Locale.forLanguageTag(language.tag))
+    if (tag != null) {
+      Locale.setDefault(Locale.forLanguageTag(tag))
     } else {
       val systemLocale = runCatching {
         Resources.getSystem().configuration.locales.takeIf { !it.isEmpty }?.get(0)

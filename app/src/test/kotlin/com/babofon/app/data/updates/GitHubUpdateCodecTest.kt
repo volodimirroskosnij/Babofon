@@ -137,8 +137,11 @@ class GitHubUpdateCodecTest {
   @Test
   fun summarizeChangelog_andThemeSyncSummary_produceConciseNotes() {
     val raw = "## Release\n\n• Added Ignore button\n• Fixed call screen\n• Line 3\n• Line 4\n• Line 5\n• Line 6"
-    val concise = GitHubUpdateCodec.summarizeChangelog(raw)
-    assertEquals("Release\n• Added Ignore button\n• Fixed call screen\n• Line 3\n• Line 4", concise)
+    val concise5 = GitHubUpdateCodec.summarizeChangelog(raw, maxLines = 5)
+    assertEquals("Release\n• Added Ignore button\n• Fixed call screen\n• Line 3\n• Line 4", concise5)
+
+    val fullScrollable = GitHubUpdateCodec.summarizeChangelog(raw)
+    assertTrue(fullScrollable.contains("• Line 6"))
 
     val oldManifest = RemoteManifestData(
       packs = listOf(RemoteThemePack("new_year", "New Year", "Новий рік", "", "", "", "", "", "", "", "", "", "", "")),

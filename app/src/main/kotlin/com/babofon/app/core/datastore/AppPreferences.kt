@@ -35,6 +35,7 @@ data class UserSettings(
   val garlandEnabled: Boolean = true,
   val smsComposeWarningEnabled: Boolean = true,
   val silentUnknownCallersEnabled: Boolean = false,
+  val cameraFlashBlockEnabled: Boolean = false,
 )
 
 data class VersionTrackingState(
@@ -61,6 +62,8 @@ class AppPreferences @Inject constructor(
     val GARLAND_ENABLED = booleanPreferencesKey("garland_enabled")
     val SMS_COMPOSE_WARNING_ENABLED = booleanPreferencesKey("sms_compose_warning_enabled")
     val SILENT_UNKNOWN_CALLERS_ENABLED = booleanPreferencesKey("silent_unknown_callers_enabled")
+    val CAMERA_FLASH_BLOCK_ENABLED = booleanPreferencesKey("camera_flash_block_enabled")
+    val SCREEN_LAYOUTS_JSON = stringPreferencesKey("screen_layouts_json")
     val LAST_SEEN_APP_VERSION = stringPreferencesKey("last_seen_app_version")
     val PENDING_UPDATE_VERSION = stringPreferencesKey("pending_update_version")
     val PENDING_UPDATE_NOTES = stringPreferencesKey("pending_update_notes")
@@ -91,6 +94,7 @@ class AppPreferences @Inject constructor(
         garlandEnabled = prefs[Keys.GARLAND_ENABLED] ?: true,
         smsComposeWarningEnabled = prefs[Keys.SMS_COMPOSE_WARNING_ENABLED] ?: true,
         silentUnknownCallersEnabled = prefs[Keys.SILENT_UNKNOWN_CALLERS_ENABLED] ?: false,
+        cameraFlashBlockEnabled = prefs[Keys.CAMERA_FLASH_BLOCK_ENABLED] ?: false,
       )
     }
 
@@ -141,6 +145,27 @@ class AppPreferences @Inject constructor(
 
   suspend fun setSilentUnknownCallersEnabled(enabled: Boolean) {
     context.appDataStore.edit { it[Keys.SILENT_UNKNOWN_CALLERS_ENABLED] = enabled }
+  }
+
+  suspend fun setCameraFlashBlockEnabled(enabled: Boolean) {
+    context.appDataStore.edit { it[Keys.CAMERA_FLASH_BLOCK_ENABLED] = enabled }
+  }
+
+  /** Reads legacy screen_layouts_json from DataStore before migrating into Room v8. */
+  suspend fun readLegacyScreenLayoutsJson(): String? {
+    val prefs = context.appDataStore.data
+      .catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+      }
+      .first()
+    return prefs[Keys.SCREEN_LAYOUTS_JSON]?.takeIf { it.isNotBlank() }
+  }
+
+  /** Clears legacy screen_layouts_json only after Room v8 upsert has succeeded. */
+  suspend fun clearLegacyScreenLayoutsJson() {
+    context.appDataStore.edit { prefs ->
+      prefs.remove(Keys.SCREEN_LAYOUTS_JSON)
+    }
   }
 
   suspend fun readVersionTracking(): VersionTrackingState {

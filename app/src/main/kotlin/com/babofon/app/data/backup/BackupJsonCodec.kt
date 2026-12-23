@@ -16,6 +16,8 @@ object BackupJsonCodec {
       put("garlandEnabled", payload.garlandEnabled)
       put("smsComposeWarningEnabled", payload.smsComposeWarningEnabled)
       put("silentUnknownCallersEnabled", payload.silentUnknownCallersEnabled)
+      put("cameraFlashBlockEnabled", payload.cameraFlashBlockEnabled)
+      if (!payload.screenLayoutsJson.isNullOrBlank()) put("screenLayoutsJson", payload.screenLayoutsJson)
       if (payload.appLanguage != null) put("appLanguage", payload.appLanguage)
       if (payload.themePackId != null) put("themePackId", payload.themePackId)
       if (payload.preferredAccountName != null) put("preferredAccountName", payload.preferredAccountName)
@@ -67,6 +69,8 @@ object BackupJsonCodec {
     val garlandEnabled = root.optBoolean("garlandEnabled", true)
     val smsComposeWarningEnabled = root.optBoolean("smsComposeWarningEnabled", true)
     val silentUnknownCallersEnabled = root.optBoolean("silentUnknownCallersEnabled", false)
+    val cameraFlashBlockEnabled = root.optBoolean("cameraFlashBlockEnabled", false)
+    val screenLayoutsJson = if (!root.isNull("screenLayoutsJson")) root.optString("screenLayoutsJson") else null
     return BackupSettingsPayload(
       themeMode = root.optString("themeMode", "SYSTEM"),
       defaultSim = root.optString("defaultSim", "ASK"),
@@ -82,6 +86,8 @@ object BackupJsonCodec {
       garlandEnabled = garlandEnabled,
       smsComposeWarningEnabled = smsComposeWarningEnabled,
       silentUnknownCallersEnabled = silentUnknownCallersEnabled,
+      cameraFlashBlockEnabled = cameraFlashBlockEnabled,
+      screenLayoutsJson = screenLayoutsJson,
     )
   }
 

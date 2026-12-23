@@ -4,21 +4,22 @@ import java.util.Properties
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.android)
-  alias(libs.plugins.kotlin.kapt)
+  alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.ksp)
   alias(libs.plugins.hilt)
 }
 
 android {
   namespace = "com.babofon.app"
-  compileSdk = 33
+  compileSdk = 35
 
   defaultConfig {
     applicationId = "com.babofon.app"
     minSdk = 26
-    targetSdk = 33
-    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 400
-    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.4.0"
+    targetSdk = 35
+    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 500
+    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.5.0"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   val keystorePropsFile = rootProject.file("keystore.properties")
@@ -84,8 +85,8 @@ android {
     shaders = false
   }
 
-  composeOptions {
-    kotlinCompilerExtensionVersion = libs.versions.composeCompiler.get()
+  sourceSets {
+    getByName("androidTest").assets.srcDir("$projectDir/schemas")
   }
 
   packaging {
@@ -99,16 +100,15 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
-kapt {
-  correctErrorTypes = true
-}
-
 configurations.configureEach {
   exclude(group = "androidx.compose.material", module = "material-icons-core")
   exclude(group = "androidx.compose.material", module = "material-icons-extended")
 }
 
 dependencies {
+  implementation(project(":core:model"))
+  implementation(project(":core:editor"))
+
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
 
@@ -125,7 +125,7 @@ dependencies {
   implementation(libs.androidx.datastore.preferences)
 
   implementation(libs.hilt.android)
-  kapt(libs.hilt.compiler)
+  ksp(libs.hilt.compiler)
   implementation(libs.androidx.hilt.navigation.compose)
 
   implementation(libs.androidx.room.runtime)
@@ -141,5 +141,13 @@ dependencies {
 
   testImplementation(libs.junit)
   testImplementation(libs.org.json)
-  testImplementation(libs.kotlinx.coroutines.test)
+
+  androidTestImplementation(composeBom)
+  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+  androidTestImplementation(libs.androidx.room.testing)
+  androidTestImplementation(libs.androidx.test.runner)
+  androidTestImplementation(libs.androidx.test.ext.junit)
+  // Pinned to 3.7.0 so Compose UI tests avoid Android 16/17 InputManager.getInstance crash
+  androidTestImplementation(libs.androidx.espresso.core)
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

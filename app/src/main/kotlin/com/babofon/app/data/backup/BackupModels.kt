@@ -24,6 +24,8 @@ data class BackupSettingsPayload(
   val garlandEnabled: Boolean = true,
   val smsComposeWarningEnabled: Boolean = true,
   val silentUnknownCallersEnabled: Boolean = false,
+  val cameraFlashBlockEnabled: Boolean = false,
+  val screenLayoutsJson: String? = null,
 )
 
 data class BackupSmsEntry(

@@ -1,18 +1,13 @@
 package com.babofon.app.data.contacts
 
 import android.Manifest
-import android.accounts.AccountManager
 import android.content.ContentProviderOperation
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
-import android.database.ContentObserver
-import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds
 import androidx.core.content.ContextCompat
@@ -21,10 +16,10 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
 import androidx.room.withTransaction
-import com.babofon.app.R
-import com.babofon.app.core.common.AppBitmapCompat
 import com.babofon.app.core.common.escapeSqlLike
 import com.babofon.app.core.designsystem.ContactPhotoLoader
+import com.babofon.app.core.di.ApplicationScope
+import com.babofon.app.core.di.IoDispatcher
 import com.babofon.app.core.model.ContactRowUi
 import com.babofon.app.core.model.FavoriteContactUi
 import com.babofon.app.core.phone.PhoneNumberNormalizer
@@ -45,17 +40,13 @@ import com.babofon.app.feature.contacts.model.PhoneEntry
 import com.babofon.app.feature.contacts.model.PhoneLabel
 import com.babofon.app.feature.contacts.model.PhotoAction
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -65,7 +56,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -79,13 +69,14 @@ class ContactsRepository @Inject constructor(
   private val blockedContactDao: BlockedContactDao,
   private val blocklistRepository: BlocklistRepository,
   private val normalizer: PhoneNumberNormalizer,
+  private val photoStorage: ContactPhotoStorage,
+  private val contentHelper: ContactsContentHelper,
+  @ApplicationScope private val syncScope: CoroutineScope,
+  @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
   private val resolver: ContentResolver = context.contentResolver
   private val syncMetaPrefs by lazy { context.getSharedPreferences("contacts_sync_meta", Context.MODE_PRIVATE) }
   private val syncMutex = Mutex()
-  private val syncScope = CoroutineScope(
-    SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
-  )
 
   @Volatile
   private var observerStarted = false
@@ -106,10 +97,10 @@ class ContactsRepository @Inject constructor(
     synchronized(this) {
       if (observerStarted || !hasReadContacts()) return
       observerStarted = true
-      syncScope.launch {
+      syncScope.launch(ioDispatcher) {
         syncFromSystem()
         syncBlockedContacts(blocklistRepository.blockedSnapshotFlow.value)
-        observeSystemChanges()
+        contentHelper.observeSystemChanges(::hasReadContacts)
           .debounce(400L)
           .collect { syncFromSystem() }
       }
@@ -124,7 +115,7 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  private suspend fun syncBlockedContacts(snapshot: BlockedNumbersSnapshot) = withContext(Dispatchers.IO) {
+  private suspend fun syncBlockedContacts(snapshot: BlockedNumbersSnapshot) = withContext(ioDispatcher) {
     runCatching {
       val blockedIds = if (snapshot.keys.isEmpty()) {
         emptySet()
@@ -146,7 +137,7 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  suspend fun getAllVisibleContactIds(query: String): List<Long> = withContext(Dispatchers.IO) {
+  suspend fun getAllVisibleContactIds(query: String): List<Long> = withContext(ioDispatcher) {
     ensureObserverStarted()
     val trimmed = query.trim()
     if (trimmed.isEmpty()) {
@@ -159,7 +150,7 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  suspend fun getPhoneNumbersForContacts(contactIds: Set<Long>): List<String> = withContext(Dispatchers.IO) {
+  suspend fun getPhoneNumbersForContacts(contactIds: Set<Long>): List<String> = withContext(ioDispatcher) {
     if (contactIds.isEmpty() || !hasReadContacts()) return@withContext emptyList()
     val result = LinkedHashSet<String>()
     contactIds.toList().chunked(200).forEach { chunk ->
@@ -231,7 +222,7 @@ class ContactsRepository @Inject constructor(
     }.distinctUntilChanged()
   }
 
-  suspend fun searchDialpadContacts(digits: String): List<ContactRowUi> = withContext(Dispatchers.IO) {
+  suspend fun searchDialpadContacts(digits: String): List<ContactRowUi> = withContext(ioDispatcher) {
     ensureObserverStarted()
     val cleanDigits = digits.filter { it.isDigit() }
     if (cleanDigits.isEmpty()) return@withContext emptyList()
@@ -247,7 +238,7 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  suspend fun findContactByPhone(rawNumber: String): ContactPhoneEntity? = withContext(Dispatchers.IO) {
+  suspend fun findContactByPhone(rawNumber: String): ContactPhoneEntity? = withContext(ioDispatcher) {
     ensureObserverStarted()
     val region = normalizer.defaultRegion()
     val key = normalizer.comparisonKey(rawNumber, region)
@@ -262,7 +253,7 @@ class ContactsRepository @Inject constructor(
    * Returns `true` when READ_CONTACTS is missing so silent-unknown filtering fails safe.
    */
   suspend fun checkIncomingCallerKnown(rawNumber: String): Pair<Boolean, ContactPhoneEntity?> =
-    withContext(Dispatchers.IO) {
+    withContext(ioDispatcher) {
       if (!hasReadContacts()) return@withContext true to null
       val clean = rawNumber.trim()
       if (clean.isEmpty()) return@withContext false to null
@@ -310,7 +301,7 @@ class ContactsRepository @Inject constructor(
   }.getOrNull()
 
   suspend fun findContactsForRawNumbers(rawNumbers: List<String>): Map<String, ContactPhoneEntity> =
-    withContext(Dispatchers.IO) {
+    withContext(ioDispatcher) {
       ensureObserverStarted()
       if (rawNumbers.isEmpty()) return@withContext emptyMap()
       val region = normalizer.defaultRegion()
@@ -359,30 +350,11 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  suspend fun getContactHighResPhotoUri(contactId: Long): String? = withContext(Dispatchers.IO) {
-    if (!hasReadContacts()) return@withContext null
-    runCatching {
-      resolver.query(
-        ContactsContract.Contacts.CONTENT_URI,
-        arrayOf(
-          ContactsContract.Contacts.PHOTO_URI,
-          ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
-        ),
-        "${ContactsContract.Contacts._ID} = ?",
-        arrayOf(contactId.toString()),
-        null,
-      )?.use { cursor ->
-        if (cursor.moveToFirst()) {
-          cursor.getString(0)?.takeIf { it.isNotBlank() }
-            ?: cursor.getString(1)?.takeIf { it.isNotBlank() }
-        } else {
-          null
-        }
-      }
-    }.getOrNull()
+  suspend fun getContactHighResPhotoUri(contactId: Long): String? = withContext(ioDispatcher) {
+    photoStorage.getContactHighResPhotoUri(contactId, hasReadContacts())
   }
 
-  suspend fun findNumbersMatchingDigits(digits: String): List<String> = withContext(Dispatchers.IO) {
+  suspend fun findNumbersMatchingDigits(digits: String): List<String> = withContext(ioDispatcher) {
     ensureObserverStarted()
     val cleanDigits = digits.filter { it.isDigit() }
     if (cleanDigits.isEmpty()) return@withContext emptyList()
@@ -391,7 +363,7 @@ class ContactsRepository @Inject constructor(
     contactPhoneDao.getRawNumbersForContacts(ids)
   }
 
-  suspend fun findNumbersMatchingName(query: String): List<String> = withContext(Dispatchers.IO) {
+  suspend fun findNumbersMatchingName(query: String): List<String> = withContext(ioDispatcher) {
     ensureObserverStarted()
     val trimmed = query.trim().lowercase(Locale.getDefault())
     if (trimmed.isEmpty()) return@withContext emptyList()
@@ -400,7 +372,7 @@ class ContactsRepository @Inject constructor(
     contactPhoneDao.getRawNumbersForContacts(ids)
   }
 
-  suspend fun syncFromSystem() = withContext(Dispatchers.IO) {
+  suspend fun syncFromSystem() = withContext(ioDispatcher) {
     if (!hasReadContacts()) return@withContext
     syncMutex.withLock {
       runCatching {
@@ -415,11 +387,11 @@ class ContactsRepository @Inject constructor(
           .associate { it.contactId to it.phoneCount }
         val phonesTableEmpty = existingPhoneCounts.isEmpty()
 
-        val phonesByContact = queryPhonesByContact()
-        val emailsByContact = queryEmailsByContact()
+        val phonesByContact = contentHelper.queryPhonesByContact()
+        val emailsByContact = contentHelper.queryEmailsByContact()
         val reusedIds = HashSet<Long>(existingById.size)
         val allowSkip = !regionOrLocaleChanged && !phonesTableEmpty
-        val entities = queryContacts(
+        val entities = contentHelper.queryContacts(
           phonesByContact = phonesByContact,
           emailsByContact = emailsByContact,
           region = region,
@@ -515,7 +487,7 @@ class ContactsRepository @Inject constructor(
   }
 
   suspend fun getContactDetails(contactId: Long, forEdit: Boolean = false): ContactDetail? =
-    withContext(Dispatchers.IO) {
+    withContext(ioDispatcher) {
       if (!hasReadContacts()) return@withContext null
       var lookupKey = ""
       var displayName = ""
@@ -547,7 +519,7 @@ class ContactsRepository @Inject constructor(
 
       if (!found) return@withContext null
 
-      val primaryRaw = findPrimaryWritableRawContact(contactId)
+      val primaryRaw = contentHelper.findPrimaryWritableRawContact(contactId)
       var structuredNameDataId: Long? = null
       var firstName = ""
       var lastName = ""
@@ -714,10 +686,10 @@ class ContactsRepository @Inject constructor(
       )
     }
 
-  suspend fun getAllContactDetails(): List<ContactDetail> = withContext(Dispatchers.IO) {
+  suspend fun getAllContactDetails(): List<ContactDetail> = withContext(ioDispatcher) {
     if (!hasReadContacts()) return@withContext emptyList()
     val region = normalizer.defaultRegion()
-    val accountsByContact = queryPrimaryAccountsByContact()
+    val accountsByContact = contentHelper.queryPrimaryAccountsByContact()
 
     class MutableBuilder(
       val contactId: Long,
@@ -873,7 +845,7 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  suspend fun toggleFavorite(contactId: Long, favorite: Boolean): Boolean = withContext(Dispatchers.IO) {
+  suspend fun toggleFavorite(contactId: Long, favorite: Boolean): Boolean = withContext(ioDispatcher) {
     if (!hasWriteContacts()) return@withContext false
     val updated = runCatching {
       val values = ContentValues().apply {
@@ -893,7 +865,7 @@ class ContactsRepository @Inject constructor(
     updated
   }
 
-  suspend fun deleteContact(contactId: Long, lookupKey: String): Boolean = withContext(Dispatchers.IO) {
+  suspend fun deleteContact(contactId: Long, lookupKey: String): Boolean = withContext(ioDispatcher) {
     if (!hasWriteContacts()) return@withContext false
     val lookupUri = if (lookupKey.isNotBlank()) {
       ContactsContract.Contacts.getLookupUri(contactId, lookupKey)
@@ -915,7 +887,7 @@ class ContactsRepository @Inject constructor(
     deleted
   }
 
-  suspend fun setContactsFavorite(contactIds: Set<Long>, favorite: Boolean): Boolean = withContext(Dispatchers.IO) {
+  suspend fun setContactsFavorite(contactIds: Set<Long>, favorite: Boolean): Boolean = withContext(ioDispatcher) {
     if (contactIds.isEmpty() || !hasWriteContacts()) return@withContext false
     val values = ContentValues().apply {
       put(ContactsContract.Contacts.STARRED, if (favorite) 1 else 0)
@@ -943,7 +915,7 @@ class ContactsRepository @Inject constructor(
     updatedRows > 0
   }
 
-  suspend fun deleteContacts(contactIds: Set<Long>): Int = withContext(Dispatchers.IO) {
+  suspend fun deleteContacts(contactIds: Set<Long>): Int = withContext(ioDispatcher) {
     if (contactIds.isEmpty() || !hasWriteContacts()) return@withContext 0
     var removedCount = 0
     val removedIds = ArrayList<Long>(contactIds.size)
@@ -992,9 +964,9 @@ class ContactsRepository @Inject constructor(
     removedCount
   }
 
-  suspend fun createContact(draft: ContactDraft, syncAfter: Boolean = true): Long? = withContext(Dispatchers.IO) {
+  suspend fun createContact(draft: ContactDraft, syncAfter: Boolean = true): Long? = withContext(ioDispatcher) {
     if (!hasWriteContacts()) return@withContext null
-    val photoBytes = resolveReplacementPhotoBytes(draft)
+    val photoBytes = photoStorage.resolveReplacementPhotoBytes(draft)
     val ops = ArrayList<ContentProviderOperation>()
     val rawContactIndex = 0
     ops.add(
@@ -1004,7 +976,7 @@ class ContactsRepository @Inject constructor(
         .build(),
     )
 
-    appendDraftInsertOperations(
+    contentHelper.appendDraftInsertOperations(
       ops = ops,
       rawContactBackRefIndex = rawContactIndex,
       rawContactId = null,
@@ -1019,19 +991,19 @@ class ContactsRepository @Inject constructor(
     cleanupTempCroppedPhoto(draft.photoUri)
     val rawUri = results.firstOrNull()?.uri
     val rawId = rawUri?.let { ContentUris.parseId(it) }
-    val contactId = rawId?.let { lookupContactIdForRaw(it) }
+    val contactId = rawId?.let { contentHelper.lookupContactIdForRaw(it) }
     if (syncAfter) {
       syncFromSystem()
     }
     contactId
   }
 
-  suspend fun updateContact(contactId: Long, draft: ContactDraft): Boolean = withContext(Dispatchers.IO) {
+  suspend fun updateContact(contactId: Long, draft: ContactDraft): Boolean = withContext(ioDispatcher) {
     if (!hasWriteContacts()) return@withContext false
-    val replacementPhotoBytes = resolveReplacementPhotoBytes(draft)
-    val writableRaw = findPrimaryWritableRawContact(contactId)
+    val replacementPhotoBytes = photoStorage.resolveReplacementPhotoBytes(draft)
+    val writableRaw = contentHelper.findPrimaryWritableRawContact(contactId)
     if (writableRaw == null) {
-      val existingRawId = findAnyRawContactId(contactId)
+      val existingRawId = contentHelper.findAnyRawContactId(contactId)
       val ops = ArrayList<ContentProviderOperation>()
       ops.add(
         ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
@@ -1039,7 +1011,7 @@ class ContactsRepository @Inject constructor(
           .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, draft.account.accountType)
           .build(),
       )
-      appendDraftInsertOperations(
+      contentHelper.appendDraftInsertOperations(
         ops = ops,
         rawContactBackRefIndex = 0,
         rawContactId = null,
@@ -1071,7 +1043,7 @@ class ContactsRepository @Inject constructor(
       val ops = ArrayList<ContentProviderOperation>()
       val rawIdStr = writableRaw.rawContactId.toString()
 
-      val nameDataId = draft.structuredNameDataId ?: findFirstDataId(
+      val nameDataId = draft.structuredNameDataId ?: contentHelper.findFirstDataId(
         rawContactId = writableRaw.rawContactId,
         mimetype = CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
       )
@@ -1128,7 +1100,7 @@ class ContactsRepository @Inject constructor(
         )
       }
 
-      appendDraftInsertOperations(
+      contentHelper.appendDraftInsertOperations(
         ops = ops,
         rawContactBackRefIndex = null,
         rawContactId = writableRaw.rawContactId,
@@ -1152,469 +1124,10 @@ class ContactsRepository @Inject constructor(
     }
   }
 
-  suspend fun getWritableAccounts(): List<ContactAccount> = withContext(Dispatchers.IO) {
-    val result = LinkedHashSet<ContactAccount>()
-    result.add(ContactAccount(accountName = null, accountType = null))
-    if (!hasReadContacts()) return@withContext result.toList()
-
-    val writableTypes = runCatching {
-      ContentResolver.getSyncAdapterTypes()
-        .filter { it.authority == ContactsContract.AUTHORITY && it.supportsUploading() }
-        .map { it.accountType }
-        .toSet()
-    }.getOrDefault(emptySet())
-
-    runCatching {
-      val accountManager = AccountManager.get(context)
-      accountManager.accounts.forEach { acc ->
-        if (acc.type in writableTypes || acc.type == "com.google") {
-          result.add(ContactAccount(accountName = acc.name, accountType = acc.type))
-        }
-      }
-    }
-
-    runCatching {
-      resolver.query(
-        ContactsContract.RawContacts.CONTENT_URI,
-        arrayOf(
-          ContactsContract.RawContacts.ACCOUNT_NAME,
-          ContactsContract.RawContacts.ACCOUNT_TYPE,
-        ),
-        "${ContactsContract.RawContacts.DELETED} = 0",
-        null,
-        null,
-      )?.use { cursor ->
-        while (cursor.moveToNext()) {
-          val name = cursor.getString(0)
-          val type = cursor.getString(1)
-          if (!name.isNullOrBlank() && !type.isNullOrBlank() && (type in writableTypes || type == "com.google")) {
-            result.add(ContactAccount(accountName = name, accountType = type))
-          }
-        }
-      }
-    }
-
-    result.toList()
+  suspend fun getWritableAccounts(): List<ContactAccount> = withContext(ioDispatcher) {
+    contentHelper.getWritableAccounts(hasReadContacts())
   }
 
-  private fun resolveReplacementPhotoBytes(draft: ContactDraft): ByteArray? =
-    if (draft.photoAction == PhotoAction.REPLACE && !draft.photoUri.isNullOrBlank()) {
-      encodeScaledPhoto(Uri.parse(draft.photoUri))
-    } else {
-      null
-    }
-
-  fun cleanupTempCroppedPhoto(uriString: String?) {
-    if (uriString.isNullOrBlank()) return
-    runCatching {
-      val parsed = Uri.parse(uriString)
-      if (!parsed.scheme.equals("file", ignoreCase = true)) return
-      val path = parsed.path ?: return
-      val target = java.io.File(path).canonicalFile
-      val cacheRoot = context.cacheDir.canonicalFile
-      if (target.parentFile == cacheRoot && target.name.startsWith("cropped_contact_") && target.name.endsWith(".jpg")) {
-        target.delete()
-      }
-    }
-  }
-
-  private fun appendDraftInsertOperations(
-    ops: ArrayList<ContentProviderOperation>,
-    rawContactBackRefIndex: Int?,
-    rawContactId: Long?,
-    draft: ContactDraft,
-    includeStructuredName: Boolean,
-    replacementPhotoBytes: ByteArray?,
-  ) {
-    fun newDataInsert(): ContentProviderOperation.Builder {
-      val builder = ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-      if (rawContactBackRefIndex != null) {
-        builder.withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawContactBackRefIndex)
-      } else if (rawContactId != null) {
-        builder.withValue(ContactsContract.Data.RAW_CONTACT_ID, rawContactId)
-      }
-      return builder
-    }
-
-    if (includeStructuredName && (draft.firstName.isNotBlank() || draft.lastName.isNotBlank())) {
-      ops.add(
-        newDataInsert()
-          .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
-          .withValue(CommonDataKinds.StructuredName.GIVEN_NAME, draft.firstName.trim())
-          .withValue(CommonDataKinds.StructuredName.FAMILY_NAME, draft.lastName.trim())
-          .build(),
-      )
-    }
-
-    draft.phones.filter { it.number.isNotBlank() }.forEach { phone ->
-      val op = newDataInsert()
-        .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
-        .withValue(CommonDataKinds.Phone.NUMBER, phone.number.trim())
-      if (phone.label == PhoneLabel.OTHER && !phone.customLabel.isNullOrBlank()) {
-        op.withValue(CommonDataKinds.Phone.TYPE, CommonDataKinds.Phone.TYPE_CUSTOM)
-        op.withValue(CommonDataKinds.Phone.LABEL, phone.customLabel)
-      } else {
-        op.withValue(CommonDataKinds.Phone.TYPE, phone.androidType ?: phone.label.androidType)
-      }
-      ops.add(op.build())
-    }
-
-    draft.emails.filter { it.address.isNotBlank() }.forEach { email ->
-      val op = newDataInsert()
-        .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.Email.CONTENT_ITEM_TYPE)
-        .withValue(CommonDataKinds.Email.ADDRESS, email.address.trim())
-      if (email.label == EmailLabel.OTHER && !email.customLabel.isNullOrBlank()) {
-        op.withValue(CommonDataKinds.Email.TYPE, CommonDataKinds.Email.TYPE_CUSTOM)
-        op.withValue(CommonDataKinds.Email.LABEL, email.customLabel)
-      } else {
-        op.withValue(CommonDataKinds.Email.TYPE, email.androidType ?: email.label.androidType)
-      }
-      ops.add(op.build())
-    }
-
-    if (draft.address.isNotBlank()) {
-      ops.add(
-        newDataInsert()
-          .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE)
-          .withValue(CommonDataKinds.StructuredPostal.FORMATTED_ADDRESS, draft.address.trim())
-          .withValue(CommonDataKinds.StructuredPostal.TYPE, CommonDataKinds.StructuredPostal.TYPE_HOME)
-          .build(),
-      )
-    }
-
-    if (draft.birthday.isNotBlank()) {
-      ops.add(
-        newDataInsert()
-          .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.Event.CONTENT_ITEM_TYPE)
-          .withValue(CommonDataKinds.Event.START_DATE, draft.birthday.trim())
-          .withValue(CommonDataKinds.Event.TYPE, CommonDataKinds.Event.TYPE_BIRTHDAY)
-          .build(),
-      )
-    }
-
-    if (draft.note.isNotBlank()) {
-      ops.add(
-        newDataInsert()
-          .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.Note.CONTENT_ITEM_TYPE)
-          .withValue(CommonDataKinds.Note.NOTE, draft.note.trim())
-          .build(),
-      )
-    }
-
-    if (replacementPhotoBytes != null) {
-      ops.add(
-        newDataInsert()
-          .withValue(ContactsContract.Data.MIMETYPE, CommonDataKinds.Photo.CONTENT_ITEM_TYPE)
-          .withValue(CommonDataKinds.Photo.PHOTO, replacementPhotoBytes)
-          .build(),
-      )
-    }
-  }
-
-  private fun encodeScaledPhoto(uri: Uri): ByteArray? = runCatching {
-    val bitmap = AppBitmapCompat.decodeSampledBitmap(resolver, uri, maxDimPx = 800) ?: return@runCatching null
-    try {
-      ByteArrayOutputStream().use { out ->
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) return@use null
-        var bytes = out.toByteArray()
-        if (bytes.size > 450_000) {
-          out.reset()
-          if (bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)) {
-            bytes = out.toByteArray()
-          }
-        }
-        bytes
-      }
-    } finally {
-      bitmap.recycle()
-    }
-  }.getOrNull()
-
-  private fun findFirstDataId(rawContactId: Long, mimetype: String): Long? = runCatching {
-    resolver.query(
-      ContactsContract.Data.CONTENT_URI,
-      arrayOf(ContactsContract.Data._ID),
-      "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?",
-      arrayOf(rawContactId.toString(), mimetype),
-      "${ContactsContract.Data._ID} ASC",
-    )?.use { cursor ->
-      if (cursor.moveToFirst()) cursor.getLong(0) else null
-    }
-  }.getOrNull()
-
-  private fun findAnyRawContactId(contactId: Long): Long? = runCatching {
-    resolver.query(
-      ContactsContract.RawContacts.CONTENT_URI,
-      arrayOf(ContactsContract.RawContacts._ID),
-      "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
-      arrayOf(contactId.toString()),
-      null,
-    )?.use { cursor ->
-      if (cursor.moveToFirst()) cursor.getLong(0) else null
-    }
-  }.getOrNull()
-
-  private data class RawContactInfo(
-    val rawContactId: Long,
-    val accountName: String?,
-    val accountType: String?,
-  )
-
-  private fun pickPrimaryWritableRaw(raws: List<RawContactInfo>): RawContactInfo? {
-    val adapters = ContentResolver.getSyncAdapterTypes()
-      .filter { it.authority == ContactsContract.AUTHORITY }
-    val writableTypes = adapters.filter { it.supportsUploading() }.map { it.accountType }.toSet()
-    val readOnlySyncTypes = adapters.filterNot { it.supportsUploading() }.map { it.accountType }.toSet()
-    val knownReadOnly = setOf(
-      "com.whatsapp",
-      "org.telegram.messenger",
-      "com.viber.voip",
-      "com.facebook.orca",
-      "org.thoughtcrime.securesms",
-      "com.skype.raider",
-    )
-    return raws.firstOrNull { it.accountType == "com.google" }
-      ?: raws.firstOrNull { it.accountType == null || it.accountType in writableTypes }
-      ?: raws.firstOrNull { it.accountType !in readOnlySyncTypes && it.accountType !in knownReadOnly }
-  }
-
-  private fun queryPrimaryAccountsByContact(): Map<Long, ContactAccount> {
-    val byContact = HashMap<Long, MutableList<RawContactInfo>>()
-    runCatching {
-      resolver.query(
-        ContactsContract.RawContacts.CONTENT_URI,
-        arrayOf(
-          ContactsContract.RawContacts._ID,
-          ContactsContract.RawContacts.CONTACT_ID,
-          ContactsContract.RawContacts.ACCOUNT_NAME,
-          ContactsContract.RawContacts.ACCOUNT_TYPE,
-        ),
-        "${ContactsContract.RawContacts.DELETED} = 0",
-        null,
-        null,
-      )?.use { cursor ->
-        while (cursor.moveToNext()) {
-          val rawId = cursor.getLong(0)
-          val contactId = cursor.getLong(1)
-          byContact.getOrPut(contactId) { mutableListOf() }.add(
-            RawContactInfo(
-              rawContactId = rawId,
-              accountName = cursor.getString(2),
-              accountType = cursor.getString(3),
-            ),
-          )
-        }
-      }
-    }
-    val result = HashMap<Long, ContactAccount>(byContact.size)
-    byContact.forEach { (contactId, raws) ->
-      pickPrimaryWritableRaw(raws)?.let {
-        result[contactId] = ContactAccount(it.accountName, it.accountType)
-      }
-    }
-    return result
-  }
-
-  private fun findPrimaryWritableRawContact(contactId: Long): RawContactInfo? {
-    val raws = mutableListOf<RawContactInfo>()
-    runCatching {
-      resolver.query(
-        ContactsContract.RawContacts.CONTENT_URI,
-        arrayOf(
-          ContactsContract.RawContacts._ID,
-          ContactsContract.RawContacts.ACCOUNT_NAME,
-          ContactsContract.RawContacts.ACCOUNT_TYPE,
-        ),
-        "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
-        arrayOf(contactId.toString()),
-        null,
-      )?.use { cursor ->
-        while (cursor.moveToNext()) {
-          raws.add(
-            RawContactInfo(
-              rawContactId = cursor.getLong(0),
-              accountName = cursor.getString(1),
-              accountType = cursor.getString(2),
-            ),
-          )
-        }
-      }
-    }
-    return pickPrimaryWritableRaw(raws)
-  }
-
-  private fun lookupContactIdForRaw(rawContactId: Long): Long? = runCatching {
-    resolver.query(
-      ContactsContract.RawContacts.CONTENT_URI,
-      arrayOf(ContactsContract.RawContacts.CONTACT_ID),
-      "${ContactsContract.RawContacts._ID} = ?",
-      arrayOf(rawContactId.toString()),
-      null,
-    )?.use { cursor ->
-      if (cursor.moveToFirst()) return@runCatching cursor.getLong(0)
-    }
-    null
-  }.getOrNull()
-
-  private fun observeSystemChanges(): Flow<Unit> = callbackFlow {
-    if (!hasReadContacts()) {
-      awaitClose {}
-      return@callbackFlow
-    }
-    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-      override fun onChange(selfChange: Boolean) {
-        trySend(Unit)
-      }
-    }
-    val registered = runCatching {
-      resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
-    }.isSuccess
-    awaitClose {
-      if (registered) {
-        runCatching { resolver.unregisterContentObserver(observer) }
-      }
-    }
-  }
-
-  private fun queryPhonesByContact(): Map<Long, List<String>> {
-    val result = HashMap<Long, MutableList<String>>()
-    resolver.query(
-      CommonDataKinds.Phone.CONTENT_URI,
-      arrayOf(
-        CommonDataKinds.Phone.CONTACT_ID,
-        CommonDataKinds.Phone.NUMBER,
-        CommonDataKinds.Phone.IS_SUPER_PRIMARY,
-      ),
-      null,
-      null,
-      "${CommonDataKinds.Phone.IS_SUPER_PRIMARY} DESC, ${CommonDataKinds.Phone._ID} ASC",
-    )?.use { cursor ->
-      while (cursor.moveToNext()) {
-        val contactId = cursor.getLong(0)
-        val rawNumber = cursor.getString(1)?.trim().orEmpty()
-        if (rawNumber.isNotEmpty()) {
-          result.getOrPut(contactId) { mutableListOf() }.add(rawNumber)
-        }
-      }
-    }
-    return result
-  }
-
-  private fun queryEmailsByContact(): Map<Long, String> {
-    val result = HashMap<Long, String>()
-    resolver.query(
-      CommonDataKinds.Email.CONTENT_URI,
-      arrayOf(
-        CommonDataKinds.Email.CONTACT_ID,
-        CommonDataKinds.Email.ADDRESS,
-        CommonDataKinds.Email.IS_PRIMARY,
-      ),
-      null,
-      null,
-      "${CommonDataKinds.Email.IS_PRIMARY} DESC, ${CommonDataKinds.Email._ID} ASC",
-    )?.use { cursor ->
-      while (cursor.moveToNext()) {
-        val contactId = cursor.getLong(0)
-        val address = cursor.getString(1)?.trim().orEmpty()
-        if (address.isNotEmpty() && !result.containsKey(contactId)) {
-          result[contactId] = address
-        }
-      }
-    }
-    return result
-  }
-
-  private fun queryContacts(
-    phonesByContact: Map<Long, List<String>>,
-    emailsByContact: Map<Long, String>,
-    region: String,
-    existingById: Map<Long, ContactCacheEntity>,
-    existingPhoneCounts: Map<Long, Int>,
-    allowSkip: Boolean,
-    reusedIdsOut: MutableSet<Long>,
-  ): List<ContactCacheEntity> {
-    val entities = mutableListOf<ContactCacheEntity>()
-    resolver.query(
-      ContactsContract.Contacts.CONTENT_URI,
-      arrayOf(
-        ContactsContract.Contacts._ID,
-        ContactsContract.Contacts.LOOKUP_KEY,
-        ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
-        ContactsContract.Contacts.STARRED,
-        ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
-        ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
-      ),
-      null,
-      null,
-      null,
-    )?.use { cursor ->
-      while (cursor.moveToNext()) {
-        val contactId = cursor.getLong(0)
-        val lookupKey = cursor.getString(1).orEmpty()
-        val rawName = cursor.getString(2)?.trim().orEmpty()
-        val starred = cursor.getInt(3) == 1
-        val photoUri = cursor.getString(4)
-        val updatedAt = cursor.getLong(5)
-
-        val phones = phonesByContact[contactId].orEmpty()
-        val primaryEmail = emailsByContact[contactId]
-        val emailLower = primaryEmail?.lowercase(Locale.getDefault())
-        val prev = existingById[contactId]
-        val canReuse = allowSkip &&
-          prev != null &&
-          prev.updatedAtMillis > 0L &&
-          prev.updatedAtMillis == updatedAt &&
-          prev.isFavorite == starred &&
-          prev.photoUri == photoUri &&
-          prev.primaryEmail == emailLower &&
-          (rawName.isNotEmpty() && prev.displayName == rawName) &&
-          (existingPhoneCounts[contactId] ?: 0) == phones.size
-
-        if (canReuse && prev != null) {
-          reusedIdsOut.add(contactId)
-          entities.add(prev)
-          continue
-        }
-
-        val primaryPhoneRaw = phones.firstOrNull().orEmpty()
-        val primaryPhoneFormatted = if (primaryPhoneRaw.isNotEmpty()) {
-          normalizer.analyze(primaryPhoneRaw, region).formatted
-        } else {
-          ""
-        }
-
-        val displayName = rawName.ifEmpty {
-          primaryPhoneFormatted.ifEmpty { primaryEmail ?: context.getString(R.string.call_unknown_number) }
-        }
-
-        val normalizedPhones = phones
-          .flatMap { raw ->
-            val analyzed = normalizer.analyze(raw, region)
-            listOf(raw.filter { ch -> ch.isDigit() }, analyzed.e164)
-          }
-          .filter { it.isNotEmpty() }
-          .distinct()
-          .joinToString(" ")
-
-        entities.add(
-          ContactCacheEntity(
-            contactId = contactId,
-            lookupKey = lookupKey,
-            displayName = displayName,
-            searchName = displayName.lowercase(Locale.getDefault()),
-            primaryPhone = primaryPhoneFormatted,
-            primaryEmail = emailLower,
-            normalizedPhones = normalizedPhones,
-            t9Digits = normalizer.toT9Digits(displayName),
-            photoUri = photoUri,
-            isFavorite = starred,
-            sectionLetter = ContactsSyncMapper.computeSectionLetter(displayName),
-            sortKey = ContactsSyncMapper.computeSortKey(displayName, primaryPhoneFormatted, primaryEmail),
-            updatedAtMillis = updatedAt,
-          ),
-        )
-      }
-    }
-    return entities
-  }
+  fun cleanupTempCroppedPhoto(uriString: String?) =
+    photoStorage.cleanupTempCroppedPhoto(uriString)
 }

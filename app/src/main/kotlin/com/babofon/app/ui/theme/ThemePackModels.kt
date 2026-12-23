@@ -362,13 +362,6 @@ object ThemePackRegistry {
     }
   }
 
-  private fun parseHexColor(hex: String, fallback: Color): Color = runCatching {
-    val clean = hex.trim().removePrefix("#")
-    val parsed = clean.toLong(16)
-    when (clean.length) {
-      6 -> Color(0xFF000000L or parsed)
-      8 -> Color(parsed)
-      else -> fallback
-    }
-  }.getOrDefault(fallback)
+  private fun parseHexColor(hex: String, fallback: Color): Color =
+    parseOptionalHexColor(hex) ?: fallback
 }

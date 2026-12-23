@@ -48,7 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -497,7 +497,7 @@ private fun InfoIconRow(
 }
 
 @Composable
-private fun phoneLabelText(label: PhoneLabel): String = when (label) {
+internal fun phoneLabelText(label: PhoneLabel): String = when (label) {
   PhoneLabel.MOBILE -> stringResource(R.string.label_mobile)
   PhoneLabel.WORK -> stringResource(R.string.label_work)
   PhoneLabel.HOME -> stringResource(R.string.label_home)
@@ -505,7 +505,7 @@ private fun phoneLabelText(label: PhoneLabel): String = when (label) {
 }
 
 @Composable
-private fun emailLabelText(label: EmailLabel): String = when (label) {
+internal fun emailLabelText(label: EmailLabel): String = when (label) {
   EmailLabel.PERSONAL -> stringResource(R.string.label_personal)
   EmailLabel.WORK -> stringResource(R.string.label_work)
   EmailLabel.OTHER -> stringResource(R.string.label_other)

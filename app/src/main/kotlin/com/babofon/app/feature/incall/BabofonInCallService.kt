@@ -31,6 +31,7 @@ class BabofonInCallService : InCallService() {
     callController.onCallRemoved(call)
   }
 
+  @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
   override fun onCallAudioStateChanged(audioState: CallAudioState?) {
     super.onCallAudioStateChanged(audioState)
     callController.onCallAudioStateChanged(audioState)

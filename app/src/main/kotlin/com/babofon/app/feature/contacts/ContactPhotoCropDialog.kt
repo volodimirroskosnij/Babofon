@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -165,10 +166,10 @@ fun ContactPhotoCropDialog(
   var saveFailed by remember(uriKey) { mutableStateOf(false) }
   var isSaving by remember { mutableStateOf(false) }
 
-  var userZoom by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableStateOf(1f) }
-  var offsetX by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableStateOf(0f) }
-  var offsetY by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableStateOf(0f) }
-  var measuredCropSizePx by remember(uriKey) { mutableStateOf(0f) }
+  var userZoom by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableFloatStateOf(1f) }
+  var offsetX by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableFloatStateOf(0f) }
+  var offsetY by androidx.compose.runtime.saveable.rememberSaveable(uriKey) { mutableFloatStateOf(0f) }
+  var measuredCropSizePx by remember(uriKey) { mutableFloatStateOf(0f) }
 
   LaunchedEffect(uriKey) {
     isLoading = true
