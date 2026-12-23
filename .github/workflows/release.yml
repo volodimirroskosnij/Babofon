@@ -173,23 +173,7 @@ jobs:
         run: |
           EXISTING_META="$(gh api "repos/${REPO}/contents/releases/latest.json?ref=main" 2>/dev/null || true)"
           EXISTING_SHA="$(printf '%s' "$EXISTING_META" | python3 -c 'import json,sys; d=sys.stdin.read().strip(); print(json.loads(d).get("sha","") if d else "")' 2>/dev/null || true)"
-          SHOULD_UPDATE="$(printf '%s' "$EXISTING_META" | python3 -c '
-import base64, json, re, sys
-def parse_ver(tag):
-    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", (tag or "").strip())
-    return tuple(int(x) for x in m.groups()) if m else None
-raw = sys.stdin.read().strip()
-new_v = parse_ver(sys.argv[1])
-if not raw or not new_v:
-    print("yes")
-    sys.exit(0)
-try:
-    content = base64.b64decode(json.loads(raw).get("content", "")).decode("utf-8")
-    cur_v = parse_ver(json.loads(content).get("tag_name", ""))
-    print("yes" if (cur_v is None or new_v >= cur_v) else "no")
-except Exception:
-    print("yes")
-' "$TAG")"
+          SHOULD_UPDATE="$(printf '%s' "$EXISTING_META" | python3 tools/release/generate_latest_json.py --check-existing-meta --tag "$TAG")"
           if [ "$SHOULD_UPDATE" != "yes" ]; then
             echo "Skipping releases/latest.json update: main already points to a newer stable release than $TAG."
             exit 0

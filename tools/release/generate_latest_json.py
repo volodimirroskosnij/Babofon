@@ -1,20 +1,50 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import json
 import os
+import re
 import sys
+
+
+def parse_semver(tag: str):
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", (tag or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def should_update_from_github_meta(new_tag: str, meta_json: str) -> bool:
+    new_v = parse_semver(new_tag)
+    if not meta_json.strip() or new_v is None:
+        return True
+    try:
+        content_b64 = json.loads(meta_json).get("content", "")
+        content = base64.b64decode(content_b64).decode("utf-8")
+        cur_v = parse_semver(json.loads(content).get("tag_name", ""))
+        return cur_v is None or new_v >= cur_v
+    except Exception:
+        return True
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate static releases/latest.json for Babofon updates.")
-    parser.add_argument("--repo", required=True, help="GitHub repository slug (owner/repo)")
+    parser.add_argument("--check-existing-meta", action="store_true", help="Read GitHub contents API JSON on stdin and print yes/no")
+    parser.add_argument("--repo", default="", help="GitHub repository slug (owner/repo)")
     parser.add_argument("--tag", required=True, help="Release tag (e.g. v0.5.0)")
-    parser.add_argument("--apk", required=True, help="Path to built release APK")
-    parser.add_argument("--sha256", required=True, help="Path to APK .sha256 file")
+    parser.add_argument("--apk", default="", help="Path to built release APK")
+    parser.add_argument("--sha256", default="", help="Path to APK .sha256 file")
     parser.add_argument("--notes", default="", help="Optional path to release notes markdown file")
     parser.add_argument("--body", default="", help="Optional fallback release notes string")
-    parser.add_argument("--out", required=True, help="Output path for latest.json")
+    parser.add_argument("--out", default="", help="Output path for latest.json")
     args = parser.parse_args()
+
+    if args.check_existing_meta:
+        meta_raw = sys.stdin.read()
+        print("yes" if should_update_from_github_meta(args.tag, meta_raw) else "no")
+        return 0
+
+    if not args.repo or not args.apk or not args.sha256 or not args.out:
+        print("Missing required arguments (--repo, --apk, --sha256, --out).", file=sys.stderr)
+        return 2
 
     if not os.path.isfile(args.apk):
         print(f"APK file not found: {args.apk}", file=sys.stderr)
