@@ -248,6 +248,14 @@ class ContactsRepository @Inject constructor(
     pickBestPhoneMatch(candidates, queryE164)
   }
 
+  /** Resolves a caller from Room cache first, falling back to live PhoneLookup if not yet cached. */
+  suspend fun findContactByPhoneWithFallback(rawNumber: String): ContactPhoneEntity? =
+    withContext(ioDispatcher) {
+      val clean = rawNumber.trim()
+      if (clean.isEmpty()) return@withContext null
+      findContactByPhone(clean) ?: if (hasReadContacts()) lookupSystemContactByPhone(clean) else null
+    }
+
   /**
    * Checks whether an incoming caller matches any saved contact (Room cache + live PhoneLookup fallback).
    * Returns `true` when READ_CONTACTS is missing so silent-unknown filtering fails safe.

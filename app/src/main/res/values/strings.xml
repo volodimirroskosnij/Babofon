@@ -345,7 +345,7 @@
     <string name="app_whats_new_title">What\'s new in v%1$s</string>
     <string name="whats_new_ok">Got it</string>
     <string name="github_update_confirm_message">Version v%1$s is ready to download and install.</string>
-    <string name="app_whats_new_fallback">• Added Interface Editor for the incoming call screen: drag buttons anywhere, adjust size and colors, apply presets, or hide Ignore\n• Upgraded Android 15 flash suppression (urgent thread + optional Camera lock) and Android 16 call protection (power-button warning)\n• Redesigned scrollable What\'s New dialog, added Diagnostics report, and switched to rate-limit-free static update checks\n• Modernized core architecture (Kotlin 2.1, API 35, Room v8, modular structure) and fixed bugs</string>
+    <string name="app_whats_new_fallback">• Fixed missing contact photos on the call screen (accurate high-res photo lookup + decoder fallback and sharper avatars)\n• Fixed truncated Call button text on the contact detail screen\n• Expanded Diagnostics with battery optimization status and privacy-safe call end reason</string>
     <string name="github_update_available">Update available: v%1$s</string>
     <string name="github_update_dialog_title">Update v%1$s</string>
     <string name="github_update_download_btn">Download &amp; Install</string>

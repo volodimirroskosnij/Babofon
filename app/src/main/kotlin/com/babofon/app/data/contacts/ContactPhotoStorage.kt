@@ -24,13 +24,15 @@ class ContactPhotoStorage @Inject constructor(
   fun getContactHighResPhotoUri(contactId: Long, hasReadContacts: Boolean): String? {
     if (!hasReadContacts || contactId <= 0L) return null
     val contactUri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
-    val hasDisplayPhoto = runCatching {
-      ContactsContract.Contacts.openContactPhotoInputStream(resolver, contactUri, true)?.use { true } ?: false
-    }.getOrDefault(false)
-    if (hasDisplayPhoto) {
-      return Uri.withAppendedPath(contactUri, ContactsContract.Contacts.Photo.DISPLAY_PHOTO).toString()
+
+    // Probe DISPLAY_PHOTO directly via openInputStream — unlike openContactPhotoInputStream(..., true),
+    // this does NOT silently fall back to the thumbnail and return a false positive for a missing display_photo.
+    val displayPhotoUri = Uri.withAppendedPath(contactUri, ContactsContract.Contacts.Photo.DISPLAY_PHOTO)
+    if (canOpenPhotoUri(displayPhotoUri)) {
+      return displayPhotoUri.toString()
     }
-    return runCatching {
+
+    val queriedUris = runCatching {
       resolver.query(
         ContactsContract.Contacts.CONTENT_URI,
         arrayOf(ContactsContract.Contacts.PHOTO_URI, ContactsContract.Contacts.PHOTO_THUMBNAIL_URI),
@@ -39,14 +41,35 @@ class ContactPhotoStorage @Inject constructor(
         null,
       )?.use { cursor ->
         if (cursor.moveToFirst()) {
-          cursor.getString(0)?.takeIf { it.isNotBlank() }
-            ?: cursor.getString(1)?.takeIf { it.isNotBlank() }
+          listOfNotNull(
+            cursor.getString(0)?.takeIf { it.isNotBlank() },
+            cursor.getString(1)?.takeIf { it.isNotBlank() },
+          ).distinct()
         } else {
-          null
+          emptyList()
         }
       }
-    }.getOrNull()
+    }.getOrNull().orEmpty()
+
+    for (candidate in queriedUris) {
+      val parsed = runCatching { Uri.parse(candidate) }.getOrNull() ?: continue
+      if (canOpenPhotoUri(parsed)) {
+        return candidate
+      }
+    }
+
+    val fallbackPhotoUri = Uri.withAppendedPath(contactUri, ContactsContract.Contacts.Photo.CONTENT_DIRECTORY)
+    if (canOpenPhotoUri(fallbackPhotoUri)) {
+      return fallbackPhotoUri.toString()
+    }
+    return null
   }
+
+  private fun canOpenPhotoUri(uri: Uri): Boolean = runCatching {
+    resolver.openInputStream(uri)?.use { stream ->
+      stream.read() != -1
+    } ?: false
+  }.getOrDefault(false)
 
   fun resolveReplacementPhotoBytes(draft: ContactDraft): ByteArray? =
     if (draft.photoAction == PhotoAction.REPLACE && !draft.photoUri.isNullOrBlank()) {

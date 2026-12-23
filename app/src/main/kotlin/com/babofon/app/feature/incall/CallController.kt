@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import android.telecom.PhoneAccountHandle
 import android.telecom.PhoneAccountSuggestion
@@ -18,6 +19,7 @@ import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import androidx.core.app.ServiceCompat
 import com.babofon.app.R
+import com.babofon.app.core.common.DiagnosticsReportBuilder
 import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.di.ApplicationScope
 import com.babofon.app.core.di.IoDispatcher
@@ -164,6 +166,9 @@ class CallController @Inject constructor(
           val wasPendingSilentCheck = (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING) &&
             pendingSilentCheckCallIds.remove(callId)
           val wasIgnored = ignoredCallIds.contains(callId)
+          if (state == Call.STATE_DISCONNECTED) {
+            recordDisconnectCauseForDiagnostics(call.details?.disconnectCause)
+          }
           if (wasIgnored && (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING)) {
             ignoredCallIds.remove(callId)
             ignoredCallTracker.markAnswered(callId)
@@ -690,7 +695,7 @@ class CallController @Inject constructor(
     lastResolvedHandleByCallId[callId] = rawNumber
     contactOverrides.remove(callId)
     scope.launch(ioDispatcher) {
-      val match = contactsRepository.findContactByPhone(rawNumber)
+      val match = contactsRepository.findContactByPhoneWithFallback(rawNumber)
       if (match != null) {
         val highResPhotoUri = contactsRepository.getContactHighResPhotoUri(match.contactId) ?: match.photoUri
         withContext(mainDispatcher) {
@@ -759,17 +764,21 @@ class CallController @Inject constructor(
         } else {
           0
         }
-        val startedFg = runCatching {
+        val fgResult = runCatching {
           ServiceCompat.startForeground(
             service,
             CallNotificationManager.ONGOING_NOTIFICATION_ID,
             notification,
             fgType,
           )
-        }.isSuccess
-        if (startedFg) {
+        }
+        if (fgResult.isSuccess) {
           isServiceForeground = true
         } else {
+          DiagnosticsReportBuilder.recordNonFatalEvent(
+            "InCallFg",
+            fgResult.exceptionOrNull()?.javaClass?.simpleName ?: "FAILED",
+          )
           val fallbackNotif = notificationManager.buildOngoingCallFallbackNotification(ongoing, state.audio.isMuted)
           notificationManager.showOngoingFallbackNotification(fallbackNotif)
         }
@@ -783,6 +792,26 @@ class CallController @Inject constructor(
       }
       notificationManager.cancelOngoingNotification()
     }
+  }
+
+  private fun recordDisconnectCauseForDiagnostics(cause: DisconnectCause?) {
+    if (cause == null) return
+    val codeName = when (cause.code) {
+      DisconnectCause.LOCAL -> "LOCAL"
+      DisconnectCause.REMOTE -> "REMOTE"
+      DisconnectCause.CANCELED -> "CANCELED"
+      DisconnectCause.MISSED -> "MISSED"
+      DisconnectCause.REJECTED -> "REJECTED"
+      DisconnectCause.BUSY -> "BUSY"
+      DisconnectCause.ERROR -> "ERROR"
+      DisconnectCause.RESTRICTED -> "RESTRICTED"
+      DisconnectCause.OTHER -> "OTHER"
+      DisconnectCause.CONNECTION_MANAGER_NOT_SUPPORTED -> "CONN_MGR_UNSUPPORTED"
+      DisconnectCause.ANSWERED_ELSEWHERE -> "ANSWERED_ELSEWHERE"
+      DisconnectCause.CALL_PULLED -> "CALL_PULLED"
+      else -> "CODE_${cause.code}"
+    }
+    DiagnosticsReportBuilder.recordNonFatalEvent("CallEnd", codeName)
   }
 
   private fun mapCallToUi(callId: Int, call: Call): ActiveCallUi {

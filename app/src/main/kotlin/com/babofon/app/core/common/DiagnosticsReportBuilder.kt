@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.babofon.app.core.datastore.UserSettings
@@ -27,6 +28,7 @@ data class DiagnosticsSnapshot(
   val hasNotificationPermission: Boolean,
   val hasCameraPermission: Boolean,
   val powerButtonEndsCallBehavior: Int,
+  val batteryUnrestricted: Boolean = false,
   val silentUnknownCallersEnabled: Boolean,
   val cameraFlashBlockEnabled: Boolean,
   val enlargedContactPhoto: Boolean,
@@ -104,6 +106,11 @@ object DiagnosticsReportBuilder {
       Settings.Secure.getInt(context.contentResolver, "incall_power_button_behavior", 1)
     }.getOrDefault(-1)
 
+    val batteryUnrestricted = runCatching {
+      context.getSystemService(PowerManager::class.java)
+        ?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }.getOrDefault(false)
+
     return DiagnosticsSnapshot(
       appVersionName = appVersionName,
       appVersionCode = appVersionCode,
@@ -120,6 +127,7 @@ object DiagnosticsReportBuilder {
       hasNotificationPermission = permissions.notificationsGranted,
       hasCameraPermission = hasPerm(Manifest.permission.CAMERA),
       powerButtonEndsCallBehavior = powerBehavior,
+      batteryUnrestricted = batteryUnrestricted,
       silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled,
       cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled,
       enlargedContactPhoto = settings.enlargedContactPhoto,
@@ -148,7 +156,7 @@ object DiagnosticsReportBuilder {
         "callLog=${yn(s.hasCallLogPermission)}, sms=${yn(s.hasSmsPermission)}, " +
         "notif=${yn(s.hasNotificationPermission)}, camera=${yn(s.hasCameraPermission)}",
     )
-    appendLine("System PowerButtonBehavior: $powerLabel")
+    appendLine("System PowerButtonBehavior: $powerLabel, BatteryUnrestricted=${yn(s.batteryUnrestricted)}")
     appendLine(
       "Settings: silentUnknown=${yn(s.silentUnknownCallersEnabled)}, " +
         "cameraFlashBlock=${yn(s.cameraFlashBlockEnabled)}, enlargedPhoto=${yn(s.enlargedContactPhoto)}, " +

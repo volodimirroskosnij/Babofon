@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -310,11 +311,12 @@ private fun ContactDetailContent(
       if (!primaryPhone.isNullOrBlank()) {
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Button(
             onClick = { onCallNumber(primaryPhone) },
-            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1.35f),
           ) {
             Icon(
               painter = painterResource(R.drawable.ic_call),
@@ -331,6 +333,7 @@ private fun ContactDetailContent(
           }
           FilledTonalButton(
             onClick = { onSmsNumber(primaryPhone) },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             modifier = Modifier.weight(1f),
           ) {
             Icon(

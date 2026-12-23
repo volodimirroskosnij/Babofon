@@ -214,10 +214,10 @@ class GitHubUpdateRepository @Inject constructor(
   }
 
   fun installedVersionName(): String =
-    currentPackageInfo()?.versionName ?: "0.5.0"
+    currentPackageInfo()?.versionName ?: "0.5.1"
 
   fun installedVersionCode(): Long =
-    currentPackageInfo()?.let { packageLongVersionCode(it) } ?: 500L
+    currentPackageInfo()?.let { packageLongVersionCode(it) } ?: 501L
 
   fun isUpdatedOverExistingInstall(): Boolean =
     currentPackageInfo()?.let { it.lastUpdateTime > it.firstInstallTime } == true

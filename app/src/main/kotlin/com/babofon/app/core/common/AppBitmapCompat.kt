@@ -15,26 +15,30 @@ object AppBitmapCompat {
     resolver: ContentResolver,
     uri: Uri,
     maxDimPx: Int,
-  ): Bitmap? = runCatching {
+  ): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      val source = ImageDecoder.createSource(resolver, uri)
-      ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-        val width = info.size.width
-        val height = info.size.height
-        if (maxDimPx > 0 && (width > maxDimPx || height > maxDimPx)) {
-          val ratio = minOf(maxDimPx.toFloat() / width, maxDimPx.toFloat() / height)
-          decoder.setTargetSize(
-            (width * ratio).toInt().coerceAtLeast(1),
-            (height * ratio).toInt().coerceAtLeast(1),
-          )
+      val decoded = runCatching {
+        val source = ImageDecoder.createSource(resolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+          val width = info.size.width
+          val height = info.size.height
+          if (maxDimPx > 0 && (width > maxDimPx || height > maxDimPx)) {
+            val ratio = minOf(maxDimPx.toFloat() / width, maxDimPx.toFloat() / height)
+            decoder.setTargetSize(
+              (width * ratio).toInt().coerceAtLeast(1),
+              (height * ratio).toInt().coerceAtLeast(1),
+            )
+          }
+          decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+          decoder.isMutableRequired = false
         }
-        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        decoder.isMutableRequired = false
-      }
-    } else {
-      decodeLegacySampledBitmap(resolver, uri, maxDimPx)
+      }.getOrNull()
+      if (decoded != null) return decoded
     }
-  }.getOrNull()
+    return runCatching {
+      decodeLegacySampledBitmap(resolver, uri, maxDimPx)
+    }.getOrNull()
+  }
 
   private fun decodeLegacySampledBitmap(
     resolver: ContentResolver,

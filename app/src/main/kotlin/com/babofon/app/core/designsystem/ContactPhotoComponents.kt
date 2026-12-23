@@ -51,7 +51,7 @@ import java.util.concurrent.ConcurrentHashMap
 object ContactPhotoLoader {
   private const val MAX_CACHE_BYTES = 20 * 1024 * 1024
   private const val MAX_HIGH_RES_CACHE_BYTES = 12 * 1024 * 1024
-  private const val MAX_DECODE_DIM_PX = 96
+  private const val MAX_DECODE_DIM_PX = 256
   private const val MAX_HIGH_RES_DIM_PX = 960
 
   @OptIn(ExperimentalCoroutinesApi::class)

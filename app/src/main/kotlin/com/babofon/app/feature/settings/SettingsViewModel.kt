@@ -47,7 +47,7 @@ import javax.inject.Inject
 
 @Immutable
 data class SettingsUpdateUiState(
-  val installedVersion: String = "0.5.0",
+  val installedVersion: String = "0.5.1",
   val isCheckingRelease: Boolean = false,
   val isSyncingResources: Boolean = false,
   val isDownloadingApk: Boolean = false,

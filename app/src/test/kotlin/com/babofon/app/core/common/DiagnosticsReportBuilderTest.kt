@@ -11,8 +11,8 @@ class DiagnosticsReportBuilderTest {
   fun formatReport_includesKeySystemStateAndEventsWithoutPersonalData() {
     DiagnosticsReportBuilder.recordNonFatalEvent("UpdateCheck", "HTTP_403")
     val snapshot = DiagnosticsSnapshot(
-      appVersionName = "0.5.0",
-      appVersionCode = 500L,
+      appVersionName = "0.5.1",
+      appVersionCode = 501L,
       deviceManufacturer = "Google",
       deviceModel = "Pixel 9",
       androidRelease = "16",
@@ -26,6 +26,7 @@ class DiagnosticsReportBuilderTest {
       hasNotificationPermission = true,
       hasCameraPermission = false,
       powerButtonEndsCallBehavior = 2,
+      batteryUnrestricted = true,
       silentUnknownCallersEnabled = true,
       cameraFlashBlockEnabled = false,
       enlargedContactPhoto = true,
@@ -37,10 +38,11 @@ class DiagnosticsReportBuilderTest {
     )
 
     val report = DiagnosticsReportBuilder.formatReport(snapshot)
-    assertTrue(report.contains("v0.5.0 (code 500)"))
+    assertTrue(report.contains("v0.5.1 (code 501)"))
     assertTrue(report.contains("Google Pixel 9"))
     assertTrue(report.contains("API 36"))
     assertTrue(report.contains("END_CALL (2)"))
+    assertTrue(report.contains("BatteryUnrestricted=YES"))
     assertTrue(report.contains("DECLINE_LEFT"))
     assertTrue(report.contains("UpdateCheck: HTTP_403"))
   }
