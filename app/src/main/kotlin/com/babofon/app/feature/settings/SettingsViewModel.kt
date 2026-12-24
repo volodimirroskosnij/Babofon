@@ -20,6 +20,8 @@ import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.permissions.PermissionOverviewState
 import com.babofon.app.core.permissions.PermissionsManager
 import com.babofon.app.data.blocklist.BlocklistRepository
+import com.babofon.app.data.contacts.ContactAccountOption
+import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.data.editor.ScreenLayoutRepository
 import com.babofon.app.data.updates.ApkDownloadResult
 import com.babofon.app.data.updates.DEFAULT_GITHUB_REPO
@@ -47,7 +49,7 @@ import javax.inject.Inject
 
 @Immutable
 data class SettingsUpdateUiState(
-  val installedVersion: String = "0.5.1",
+  val installedVersion: String = "0.5.2",
   val isCheckingRelease: Boolean = false,
   val isSyncingResources: Boolean = false,
   val isDownloadingApk: Boolean = false,
@@ -70,6 +72,7 @@ class SettingsViewModel @Inject constructor(
   private val permissionsManager: PermissionsManager,
   private val gitHubUpdateRepository: GitHubUpdateRepository,
   private val blocklistRepository: BlocklistRepository,
+  private val contactsRepository: ContactsRepository,
   @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
@@ -92,6 +95,9 @@ class SettingsViewModel @Inject constructor(
 
   private val _powerButtonEndsCallEnabled = MutableStateFlow(false)
   val powerButtonEndsCallEnabled: StateFlow<Boolean> = _powerButtonEndsCallEnabled.asStateFlow()
+
+  private val _contactAccountOptions = MutableStateFlow<List<ContactAccountOption>>(emptyList())
+  val contactAccountOptions: StateFlow<List<ContactAccountOption>> = _contactAccountOptions.asStateFlow()
 
   private val _updateState = MutableStateFlow(
     SettingsUpdateUiState(installedVersion = gitHubUpdateRepository.installedVersionName()),
@@ -127,10 +133,25 @@ class SettingsViewModel @Inject constructor(
       } else {
         _updateState.value.readyApkUri
       }
+      val accountOptions = contactsRepository.getContactAccountOptions()
       _currentLanguage.value = lang
       _hasCameraPermission.value = hasCam
       _powerButtonEndsCallEnabled.value = powerEndsCall
+      _contactAccountOptions.value = accountOptions
       _updateState.update { it.copy(isUkrainian = isUk, readyApkUri = cachedReadyApk) }
+    }
+  }
+
+  fun refreshContactAccounts() {
+    viewModelScope.launch {
+      _contactAccountOptions.value = contactsRepository.getContactAccountOptions()
+    }
+  }
+
+  fun setContactAccountFilterKeys(keys: Set<String>) {
+    viewModelScope.launch {
+      preferences.setContactAccountFilterKeys(keys)
+      contactsRepository.syncFromSystem()
     }
   }
 

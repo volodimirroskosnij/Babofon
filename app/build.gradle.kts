@@ -17,8 +17,8 @@ android {
     applicationId = "com.babofon.app"
     minSdk = 26
     targetSdk = 35
-    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 501
-    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.5.1"
+    versionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 502
+    versionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() } ?: "0.5.2"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

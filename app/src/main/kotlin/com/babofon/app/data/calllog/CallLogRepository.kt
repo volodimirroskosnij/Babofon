@@ -188,6 +188,7 @@ class CallLogRepository @Inject constructor(
       .filter { it.presentation == CallLog.Calls.PRESENTATION_ALLOWED && it.number.isNotBlank() }
       .map { it.number }
     val contactsByRaw = contactsRepository.findContactsForRawNumbers(allowedNumbers)
+    val allowSystemCachedName = !contactsRepository.isAccountFilterActive()
 
     visibleRows.map { rec ->
       val isAllowed = rec.presentation == CallLog.Calls.PRESENTATION_ALLOWED && rec.number.isNotBlank()
@@ -201,7 +202,7 @@ class CallLogRepository @Inject constructor(
       }
       val displayName = if (isAllowed) {
         contactsByRaw[rec.number]?.displayName
-          ?: rec.cachedName?.takeIf { it.isNotBlank() }
+          ?: (if (allowSystemCachedName) rec.cachedName?.takeIf { it.isNotBlank() } else null)
           ?: formattedNumber
       } else {
         formattedNumber
@@ -466,6 +467,7 @@ private class CallLogPagingSource(
           }
 
           val contactsByRaw = contactsRepository.findContactsForRawNumbers(nonBlockedAllowed.map { it.number })
+          val allowSystemCachedName = !contactsRepository.isAccountFilterActive()
           for (rec in visibleRecords) {
             val presentation = rec.presentation
             val isAllowed = presentation == CallLog.Calls.PRESENTATION_ALLOWED && rec.number.isNotBlank()
@@ -484,7 +486,7 @@ private class CallLogPagingSource(
 
             val displayName = if (isAllowed) {
               contactMatch?.displayName
-                ?: rec.cachedName?.takeIf { it.isNotBlank() }
+                ?: (if (allowSystemCachedName) rec.cachedName?.takeIf { it.isNotBlank() } else null)
                 ?: formattedNumber
             } else {
               formattedNumber

@@ -75,11 +75,13 @@ fun SettingsScreen(
   val language by viewModel.currentLanguage.collectAsStateWithLifecycle()
   val hasCameraPermission by viewModel.hasCameraPermission.collectAsStateWithLifecycle()
   val powerButtonEndsCallEnabled by viewModel.powerButtonEndsCallEnabled.collectAsStateWithLifecycle()
+  val contactAccountOptions by viewModel.contactAccountOptions.collectAsStateWithLifecycle()
   val updateState by viewModel.updateState.collectAsStateWithLifecycle()
   val lifecycleOwner = LocalLifecycleOwner.current
   val context = LocalContext.current
 
   var pendingInstallPromptNote by rememberSaveable { mutableStateOf(false) }
+  var showContactAccountsDialog by rememberSaveable { mutableStateOf(false) }
 
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
@@ -293,6 +295,17 @@ fun SettingsScreen(
           )
         }
       }
+
+      SectionHeader(stringResource(R.string.settings_contacts_section))
+
+      ContactAccountsSettingsCard(
+        selectedKeys = settings.contactAccountFilterKeys,
+        options = contactAccountOptions,
+        onOpenPicker = {
+          viewModel.refreshContactAccounts()
+          showContactAccountsDialog = true
+        },
+      )
 
       SectionHeader(stringResource(R.string.settings_sim_section))
 
@@ -569,6 +582,15 @@ fun SettingsScreen(
       title = stringResource(R.string.customization_whats_new_title),
       summary = customizationSummary,
       onDismiss = viewModel::dismissCustomizationUpdateDialog,
+    )
+  }
+
+  if (showContactAccountsDialog) {
+    ContactAccountsPickerDialog(
+      initialSelectedKeys = settings.contactAccountFilterKeys,
+      options = contactAccountOptions,
+      onSave = viewModel::setContactAccountFilterKeys,
+      onDismiss = { showContactAccountsDialog = false },
     )
   }
 }

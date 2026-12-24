@@ -108,6 +108,9 @@ interface ContactPhoneDao {
   @Query("DELETE FROM contact_phones WHERE contact_id IN (:contactIds)")
   suspend fun deleteByContactIds(contactIds: List<Long>)
 
+  @Query("DELETE FROM contact_phones WHERE contact_id NOT IN (SELECT contact_id FROM contacts_cache)")
+  suspend fun deleteOrphaned()
+
   @Query("DELETE FROM contact_phones")
   suspend fun clearAll()
 }

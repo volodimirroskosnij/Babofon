@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.babofon.app.core.datastore.AppPreferences
+import com.babofon.app.data.contacts.ContactAccountFilterCodec
 import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.feature.contacts.model.ContactAccount
 import com.babofon.app.feature.contacts.model.ContactDraft
@@ -71,13 +72,21 @@ class ContactEditViewModel @Inject constructor(
     viewModelScope.launch {
       val accounts = contactsRepository.getWritableAccounts()
       val prefs = appPreferences.settingsFlow.first()
+      val filterKeys = prefs.contactAccountFilterKeys
+      val filterMatchingAccounts = if (filterKeys.isNotEmpty()) {
+        accounts.filter { ContactAccountFilterCodec.matches(filterKeys, it.accountName, it.accountType) }
+      } else {
+        accounts
+      }
       val preferred = if (prefs.hasAccountPref) {
-        accounts.firstOrNull {
+        filterMatchingAccounts.firstOrNull {
           it.accountName == prefs.preferredAccountName && it.accountType == prefs.preferredAccountType
         }
       } else {
         null
-      } ?: accounts.firstOrNull { it.accountType == "com.google" }
+      } ?: filterMatchingAccounts.firstOrNull { it.accountType == "com.google" }
+        ?: filterMatchingAccounts.firstOrNull()
+        ?: accounts.firstOrNull { it.accountType == "com.google" }
         ?: accounts.firstOrNull()
         ?: ContactAccount(null, null)
 

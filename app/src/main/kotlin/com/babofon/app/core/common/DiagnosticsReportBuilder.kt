@@ -33,6 +33,7 @@ data class DiagnosticsSnapshot(
   val cameraFlashBlockEnabled: Boolean,
   val enlargedContactPhoto: Boolean,
   val themePackId: String,
+  val contactAccountFilterCount: Int = 0,
   val answerLeftOfDecline: Boolean,
   val ignoreButtonVisible: Boolean,
   val showIncomingLabels: Boolean,
@@ -132,6 +133,7 @@ object DiagnosticsReportBuilder {
       cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled,
       enlargedContactPhoto = settings.enlargedContactPhoto,
       themePackId = settings.themePackId,
+      contactAccountFilterCount = settings.contactAccountFilterKeys.size,
       answerLeftOfDecline = incomingLayout.isAnswerLeftOfDecline(),
       ignoreButtonVisible = incomingLayout.ignore.visible,
       showIncomingLabels = incomingLayout.showLabels,
@@ -157,10 +159,11 @@ object DiagnosticsReportBuilder {
         "notif=${yn(s.hasNotificationPermission)}, camera=${yn(s.hasCameraPermission)}",
     )
     appendLine("System PowerButtonBehavior: $powerLabel, BatteryUnrestricted=${yn(s.batteryUnrestricted)}")
+    val accountFilterLabel = if (s.contactAccountFilterCount == 0) "ALL" else "CUSTOM(${s.contactAccountFilterCount})"
     appendLine(
       "Settings: silentUnknown=${yn(s.silentUnknownCallersEnabled)}, " +
         "cameraFlashBlock=${yn(s.cameraFlashBlockEnabled)}, enlargedPhoto=${yn(s.enlargedContactPhoto)}, " +
-        "theme=${s.themePackId}",
+        "theme=${s.themePackId}, accounts=$accountFilterLabel",
     )
     appendLine(
       "IncomingUI: order=${if (s.answerLeftOfDecline) "ANSWER_LEFT" else "DECLINE_LEFT"}, " +

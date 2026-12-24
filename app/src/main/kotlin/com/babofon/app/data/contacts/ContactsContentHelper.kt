@@ -3,8 +3,10 @@ package com.babofon.app.data.contacts
 import android.accounts.AccountManager
 import android.content.ContentProviderOperation
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
@@ -28,6 +30,24 @@ data class RawContactInfo(
   val rawContactId: Long,
   val accountName: String?,
   val accountType: String?,
+)
+
+data class RawAccountFilterResult(
+  val allowedContactIds: Set<Long>,
+  val allowedRawContactIds: Set<Long>,
+  val mixedContactIds: Set<Long>,
+)
+
+data class MixedContactOverride(
+  val displayName: String?,
+  val displayPhotoUri: String?,
+  val hasAnyPhoto: Boolean,
+)
+
+data class ContactAccountMatchInfo(
+  val isAllowed: Boolean,
+  val isMixed: Boolean,
+  val allowedRawIds: Set<Long>,
 )
 
 @Singleton
@@ -81,6 +101,235 @@ class ContactsContentHelper @Inject constructor(
 
     return result.toList()
   }
+
+  /** Lists all contact accounts discovered in RawContacts plus writable Google/Device accounts. */
+  fun getContactAccountOptions(hasReadContacts: Boolean): List<ContactAccountOption> {
+    if (!hasReadContacts) return emptyList()
+
+    val writableTypes = runCatching {
+      ContentResolver.getSyncAdapterTypes()
+        .filter { it.authority == ContactsContract.AUTHORITY && it.supportsUploading() }
+        .map { it.accountType }
+        .toSet()
+    }.getOrDefault(emptySet())
+
+    val contactIdsByKey = LinkedHashMap<String, MutableSet<Long>>()
+    val accountMetaByKey = LinkedHashMap<String, ContactAccount>()
+
+    runCatching {
+      resolver.query(
+        ContactsContract.RawContacts.CONTENT_URI,
+        arrayOf(
+          ContactsContract.RawContacts.CONTACT_ID,
+          ContactsContract.RawContacts.ACCOUNT_NAME,
+          ContactsContract.RawContacts.ACCOUNT_TYPE,
+        ),
+        "${ContactsContract.RawContacts.DELETED} = 0",
+        null,
+        null,
+      )?.use { cursor ->
+        while (cursor.moveToNext()) {
+          val contactId = cursor.getLong(0)
+          if (contactId <= 0L) continue
+          val name = cursor.getString(1)?.trim()?.takeIf { it.isNotEmpty() }
+          val type = cursor.getString(2)?.trim()?.takeIf { it.isNotEmpty() }
+          val key = ContactAccountFilterCodec.keyOf(name, type)
+          accountMetaByKey.putIfAbsent(key, ContactAccount(accountName = name, accountType = type))
+          contactIdsByKey.getOrPut(key) { HashSet() }.add(contactId)
+        }
+      }
+    }
+
+    runCatching {
+      val accountManager = AccountManager.get(context)
+      accountManager.accounts.forEach { acc ->
+        if (acc.type == "com.google" || acc.type in writableTypes) {
+          val key = ContactAccountFilterCodec.keyOf(acc.name, acc.type)
+          accountMetaByKey.putIfAbsent(key, ContactAccount(accountName = acc.name, accountType = acc.type))
+          contactIdsByKey.putIfAbsent(key, HashSet())
+        }
+      }
+    }
+
+    return accountMetaByKey.entries
+      .map { (key, acc) ->
+        val count = contactIdsByKey[key]?.size ?: 0
+        val writable = acc.accountType == null || acc.accountType == "com.google" || acc.accountType in writableTypes
+        ContactAccountOption(
+          accountName = acc.accountName,
+          accountType = acc.accountType,
+          contactCount = count,
+          isWritable = writable,
+        )
+      }
+      .sortedWith(
+        compareBy<ContactAccountOption> { ContactAccountFilterCodec.accountCategoryPriority(it.accountType) }
+          .thenBy { it.accountName.orEmpty().lowercase(Locale.getDefault()) }
+          .thenBy { it.accountType.orEmpty().lowercase(Locale.getDefault()) },
+      )
+  }
+
+  fun resolveAllowedRawContacts(filterKeys: Set<String>): RawAccountFilterResult? {
+    if (filterKeys.isEmpty()) return null
+    val allowedContacts = HashSet<Long>()
+    val disallowedContacts = HashSet<Long>()
+    val allowedRaws = HashSet<Long>()
+    runCatching {
+      resolver.query(
+        ContactsContract.RawContacts.CONTENT_URI,
+        arrayOf(
+          ContactsContract.RawContacts._ID,
+          ContactsContract.RawContacts.CONTACT_ID,
+          ContactsContract.RawContacts.ACCOUNT_NAME,
+          ContactsContract.RawContacts.ACCOUNT_TYPE,
+        ),
+        "${ContactsContract.RawContacts.DELETED} = 0",
+        null,
+        null,
+      )?.use { cursor ->
+        while (cursor.moveToNext()) {
+          val rawId = cursor.getLong(0)
+          val contactId = cursor.getLong(1)
+          if (contactId <= 0L) continue
+          val name = cursor.getString(2)
+          val type = cursor.getString(3)
+          if (ContactAccountFilterCodec.matches(filterKeys, name, type)) {
+            allowedContacts.add(contactId)
+            allowedRaws.add(rawId)
+          } else {
+            disallowedContacts.add(contactId)
+          }
+        }
+      }
+    }
+    val mixed = HashSet<Long>()
+    for (cid in allowedContacts) {
+      if (cid in disallowedContacts) mixed.add(cid)
+    }
+    return RawAccountFilterResult(
+      allowedContactIds = allowedContacts,
+      allowedRawContactIds = allowedRaws,
+      mixedContactIds = mixed,
+    )
+  }
+
+  fun inspectContactAccountMatch(contactId: Long, filterKeys: Set<String>): ContactAccountMatchInfo {
+    if (filterKeys.isEmpty()) {
+      return ContactAccountMatchInfo(isAllowed = true, isMixed = false, allowedRawIds = emptySet())
+    }
+    val allowedRaws = HashSet<Long>()
+    var hasDisallowed = false
+    runCatching {
+      resolver.query(
+        ContactsContract.RawContacts.CONTENT_URI,
+        arrayOf(
+          ContactsContract.RawContacts._ID,
+          ContactsContract.RawContacts.ACCOUNT_NAME,
+          ContactsContract.RawContacts.ACCOUNT_TYPE,
+        ),
+        "${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0",
+        arrayOf(contactId.toString()),
+        null,
+      )?.use { cursor ->
+        while (cursor.moveToNext()) {
+          val rawId = cursor.getLong(0)
+          val name = cursor.getString(1)
+          val type = cursor.getString(2)
+          if (ContactAccountFilterCodec.matches(filterKeys, name, type)) {
+            allowedRaws.add(rawId)
+          } else {
+            hasDisallowed = true
+          }
+        }
+      }
+    }
+    return ContactAccountMatchInfo(
+      isAllowed = allowedRaws.isNotEmpty(),
+      isMixed = allowedRaws.isNotEmpty() && hasDisallowed,
+      allowedRawIds = allowedRaws,
+    )
+  }
+
+  fun queryMixedAccountOverrides(
+    mixedContactIds: Set<Long>,
+    allowedRawContactIds: Set<Long>,
+  ): Map<Long, MixedContactOverride> {
+    if (mixedContactIds.isEmpty() || allowedRawContactIds.isEmpty()) return emptyMap()
+    val nameByContact = HashMap<Long, String>()
+    val displayPhotoByContact = HashMap<Long, String>()
+    val hasPhotoContacts = HashSet<Long>()
+
+    mixedContactIds.toList().chunked(200).forEach { chunk ->
+      val placeholders = chunk.joinToString(",") { "?" }
+      val args = arrayOf(
+        *chunk.map { it.toString() }.toTypedArray(),
+        CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+        CommonDataKinds.Photo.CONTENT_ITEM_TYPE,
+      )
+      runCatching {
+        resolver.query(
+          ContactsContract.Data.CONTENT_URI,
+          arrayOf(
+            ContactsContract.Data.CONTACT_ID,
+            ContactsContract.Data.RAW_CONTACT_ID,
+            ContactsContract.Data.MIMETYPE,
+            CommonDataKinds.StructuredName.DISPLAY_NAME,
+            CommonDataKinds.Photo.PHOTO_FILE_ID,
+            CommonDataKinds.Photo.PHOTO,
+          ),
+          "${ContactsContract.Data.CONTACT_ID} IN ($placeholders) AND ${ContactsContract.Data.MIMETYPE} IN (?, ?)",
+          args,
+          "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, ${ContactsContract.Data._ID} ASC",
+        )?.use { cursor ->
+          while (cursor.moveToNext()) {
+            val contactId = cursor.getLong(0)
+            val rawId = cursor.getLong(1)
+            if (rawId !in allowedRawContactIds) continue
+            val mime = cursor.getString(2) ?: continue
+            when (mime) {
+              CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> {
+                if (!nameByContact.containsKey(contactId)) {
+                  val dn = cursor.getString(3)?.trim().orEmpty()
+                  if (dn.isNotEmpty()) {
+                    nameByContact[contactId] = dn
+                  }
+                }
+              }
+              CommonDataKinds.Photo.CONTENT_ITEM_TYPE -> {
+                val photoFileId = if (!cursor.isNull(4)) cursor.getLong(4) else 0L
+                val hasBlob = !cursor.isNull(5)
+                if (photoFileId > 0L) {
+                  hasPhotoContacts.add(contactId)
+                  if (!displayPhotoByContact.containsKey(contactId)) {
+                    val uri = ContentUris.withAppendedId(ContactsContract.DisplayPhoto.CONTENT_URI, photoFileId)
+                    if (canOpenPhotoUri(uri)) {
+                      displayPhotoByContact[contactId] = uri.toString()
+                    }
+                  }
+                } else if (hasBlob) {
+                  hasPhotoContacts.add(contactId)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    val result = HashMap<Long, MixedContactOverride>(mixedContactIds.size)
+    for (cid in mixedContactIds) {
+      result[cid] = MixedContactOverride(
+        displayName = nameByContact[cid],
+        displayPhotoUri = displayPhotoByContact[cid],
+        hasAnyPhoto = cid in hasPhotoContacts,
+      )
+    }
+    return result
+  }
+
+  private fun canOpenPhotoUri(uri: Uri): Boolean = runCatching {
+    resolver.openInputStream(uri)?.use { it.read() != -1 } ?: false
+  }.getOrDefault(false)
 
   fun appendDraftInsertOperations(
     ops: ArrayList<ContentProviderOperation>,
@@ -254,7 +503,10 @@ class ContactsContentHelper @Inject constructor(
     return result
   }
 
-  fun findPrimaryWritableRawContact(contactId: Long): RawContactInfo? {
+  fun findPrimaryWritableRawContact(
+    contactId: Long,
+    filterKeys: Set<String> = emptySet(),
+  ): RawContactInfo? {
     val raws = mutableListOf<RawContactInfo>()
     runCatching {
       resolver.query(
@@ -277,6 +529,12 @@ class ContactsContentHelper @Inject constructor(
             ),
           )
         }
+      }
+    }
+    if (filterKeys.isNotEmpty()) {
+      val filtered = raws.filter { ContactAccountFilterCodec.matches(filterKeys, it.accountName, it.accountType) }
+      if (filtered.isNotEmpty()) {
+        return pickPrimaryWritableRaw(filtered)
       }
     }
     return pickPrimaryWritableRaw(raws)
@@ -315,7 +573,7 @@ class ContactsContentHelper @Inject constructor(
     }
   }
 
-  fun queryPhonesByContact(): Map<Long, List<String>> {
+  fun queryPhonesByContact(allowedRawContactIds: Set<Long>? = null): Map<Long, List<String>> {
     val result = HashMap<Long, MutableList<String>>()
     resolver.query(
       CommonDataKinds.Phone.CONTENT_URI,
@@ -323,12 +581,15 @@ class ContactsContentHelper @Inject constructor(
         CommonDataKinds.Phone.CONTACT_ID,
         CommonDataKinds.Phone.NUMBER,
         CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+        CommonDataKinds.Phone.RAW_CONTACT_ID,
       ),
       null,
       null,
       "${CommonDataKinds.Phone.IS_SUPER_PRIMARY} DESC, ${CommonDataKinds.Phone._ID} ASC",
     )?.use { cursor ->
       while (cursor.moveToNext()) {
+        val rawContactId = cursor.getLong(3)
+        if (allowedRawContactIds != null && rawContactId !in allowedRawContactIds) continue
         val contactId = cursor.getLong(0)
         val rawNumber = cursor.getString(1)?.trim().orEmpty()
         if (rawNumber.isNotEmpty()) {
@@ -339,7 +600,7 @@ class ContactsContentHelper @Inject constructor(
     return result
   }
 
-  fun queryEmailsByContact(): Map<Long, String> {
+  fun queryEmailsByContact(allowedRawContactIds: Set<Long>? = null): Map<Long, String> {
     val result = HashMap<Long, String>()
     resolver.query(
       CommonDataKinds.Email.CONTENT_URI,
@@ -347,12 +608,15 @@ class ContactsContentHelper @Inject constructor(
         CommonDataKinds.Email.CONTACT_ID,
         CommonDataKinds.Email.ADDRESS,
         CommonDataKinds.Email.IS_PRIMARY,
+        CommonDataKinds.Email.RAW_CONTACT_ID,
       ),
       null,
       null,
       "${CommonDataKinds.Email.IS_PRIMARY} DESC, ${CommonDataKinds.Email._ID} ASC",
     )?.use { cursor ->
       while (cursor.moveToNext()) {
+        val rawContactId = cursor.getLong(3)
+        if (allowedRawContactIds != null && rawContactId !in allowedRawContactIds) continue
         val contactId = cursor.getLong(0)
         val address = cursor.getString(1)?.trim().orEmpty()
         if (address.isNotEmpty() && !result.containsKey(contactId)) {
@@ -371,6 +635,8 @@ class ContactsContentHelper @Inject constructor(
     existingPhoneCounts: Map<Long, Int>,
     allowSkip: Boolean,
     reusedIdsOut: MutableSet<Long>,
+    allowedContactIds: Set<Long>? = null,
+    mixedOverrides: Map<Long, MixedContactOverride> = emptyMap(),
   ): List<ContactCacheEntity> {
     val entities = mutableListOf<ContactCacheEntity>()
     resolver.query(
@@ -389,10 +655,17 @@ class ContactsContentHelper @Inject constructor(
     )?.use { cursor ->
       while (cursor.moveToNext()) {
         val contactId = cursor.getLong(0)
+        if (allowedContactIds != null && contactId !in allowedContactIds) continue
         val lookupKey = cursor.getString(1).orEmpty()
-        val rawName = cursor.getString(2)?.trim().orEmpty()
+        val mixed = mixedOverrides[contactId]
+        val rawName = mixed?.displayName?.takeIf { it.isNotBlank() }
+          ?: cursor.getString(2)?.trim().orEmpty()
         val starred = cursor.getInt(3) == 1
-        val photoUri = cursor.getString(4)
+        val photoUri = if (mixed != null) {
+          mixed.displayPhotoUri ?: if (mixed.hasAnyPhoto) cursor.getString(4) else null
+        } else {
+          cursor.getString(4)
+        }
         val updatedAt = cursor.getLong(5)
 
         val phones = phonesByContact[contactId].orEmpty()

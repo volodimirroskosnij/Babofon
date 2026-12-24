@@ -1,16 +1,16 @@
 {
-  "tag_name": "v0.5.1",
-  "body": "• Виправлено зникнення фото контакту на екрані дзвінка (точна перевірка HD-фото + резервний декодер і чіткіші аватари)\n• Виправлено обрізання тексту кнопки «Зателефонувати» у картці контакту\n• Розширено «Діагностику»: додано статус оптимізації батареї та код причини завершення дзвінка",
+  "tag_name": "v0.5.2",
+  "body": "• У Налаштуваннях додано розділ «Контакти» з вибором акаунтів (пошта Google, Пристрій, SIM — один або кілька)\n• Обрані акаунти діють всюди однаково: у Контактах, Обраних, на екрані вхідних і вихідних дзвінків, в історії, SMS і при створенні нових контактів\n• Усунено підмішування імен і аватарок із прихованих акаунтів (включно з об’єднаними контактами та кешем номерів)",
   "assets": [
     {
-      "name": "babofon-v0.5.1.apk",
-      "size": 2493764,
-      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.1/babofon-v0.5.1.apk"
+      "name": "babofon-v0.5.2.apk",
+      "size": 2516096,
+      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.2/babofon-v0.5.2.apk"
     },
     {
-      "name": "babofon-v0.5.1.apk.sha256",
+      "name": "babofon-v0.5.2.apk.sha256",
       "size": 85,
-      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.1/babofon-v0.5.1.apk.sha256"
+      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.2/babofon-v0.5.2.apk.sha256"
     }
   ]
 }

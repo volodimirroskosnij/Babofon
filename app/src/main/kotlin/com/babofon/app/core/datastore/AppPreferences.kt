@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.model.ThemeMode
@@ -28,6 +29,7 @@ data class UserSettings(
   val preferredAccountName: String? = null,
   val preferredAccountType: String? = null,
   val hasAccountPref: Boolean = false,
+  val contactAccountFilterKeys: Set<String> = emptySet(),
   val enlargedContactPhoto: Boolean = false,
   val themePackId: String = BuiltinThemeIds.DEFAULT,
   val festiveBackgroundEnabled: Boolean = true,
@@ -55,6 +57,7 @@ class AppPreferences @Inject constructor(
     val PREFERRED_ACCOUNT_NAME = stringPreferencesKey("preferred_account_name")
     val PREFERRED_ACCOUNT_TYPE = stringPreferencesKey("preferred_account_type")
     val HAS_ACCOUNT_PREF = booleanPreferencesKey("has_account_pref")
+    val CONTACT_ACCOUNT_FILTER_KEYS = stringSetPreferencesKey("contact_account_filter_keys")
     val ENLARGED_CONTACT_PHOTO = booleanPreferencesKey("enlarged_contact_photo")
     val THEME_PACK_ID = stringPreferencesKey("theme_pack_id")
     val FESTIVE_BG_ENABLED = booleanPreferencesKey("festive_bg_enabled")
@@ -87,6 +90,7 @@ class AppPreferences @Inject constructor(
         preferredAccountName = if (hasAccountPref) prefs[Keys.PREFERRED_ACCOUNT_NAME] else null,
         preferredAccountType = if (hasAccountPref) prefs[Keys.PREFERRED_ACCOUNT_TYPE] else null,
         hasAccountPref = hasAccountPref,
+        contactAccountFilterKeys = prefs[Keys.CONTACT_ACCOUNT_FILTER_KEYS]?.filter { it.isNotBlank() }?.toSet().orEmpty(),
         enlargedContactPhoto = prefs[Keys.ENLARGED_CONTACT_PHOTO] == true,
         themePackId = prefs[Keys.THEME_PACK_ID]?.takeIf { it.isNotBlank() } ?: BuiltinThemeIds.DEFAULT,
         festiveBackgroundEnabled = prefs[Keys.FESTIVE_BG_ENABLED] ?: true,
@@ -115,6 +119,17 @@ class AppPreferences @Inject constructor(
       } else {
         prefs.remove(Keys.PREFERRED_ACCOUNT_NAME)
         prefs.remove(Keys.PREFERRED_ACCOUNT_TYPE)
+      }
+    }
+  }
+
+  suspend fun setContactAccountFilterKeys(keys: Set<String>) {
+    val clean = keys.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    context.appDataStore.edit { prefs ->
+      if (clean.isEmpty()) {
+        prefs.remove(Keys.CONTACT_ACCOUNT_FILTER_KEYS)
+      } else {
+        prefs[Keys.CONTACT_ACCOUNT_FILTER_KEYS] = clean
       }
     }
   }

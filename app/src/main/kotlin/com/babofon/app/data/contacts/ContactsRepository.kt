@@ -17,6 +17,7 @@ import androidx.paging.PagingData
 import androidx.paging.map
 import androidx.room.withTransaction
 import com.babofon.app.core.common.escapeSqlLike
+import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.designsystem.ContactPhotoLoader
 import com.babofon.app.core.di.ApplicationScope
 import com.babofon.app.core.di.IoDispatcher
@@ -50,6 +51,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -71,6 +74,7 @@ class ContactsRepository @Inject constructor(
   private val normalizer: PhoneNumberNormalizer,
   private val photoStorage: ContactPhotoStorage,
   private val contentHelper: ContactsContentHelper,
+  private val appPreferences: AppPreferences,
   @ApplicationScope private val syncScope: CoroutineScope,
   @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
@@ -80,9 +84,28 @@ class ContactsRepository @Inject constructor(
 
   @Volatile
   private var observerStarted = false
+  @Volatile
+  private var initialSyncDone = false
+  @Volatile
+  private var activeAccountFilterKeys: Set<String> = emptySet()
 
   private val _contactCacheRevision = MutableStateFlow(0L)
   val contactCacheRevision: StateFlow<Long> = _contactCacheRevision.asStateFlow()
+
+  init {
+    syncScope.launch(ioDispatcher) {
+      currentAccountFilterKeys()
+    }
+  }
+
+  fun isAccountFilterActive(): Boolean = activeAccountFilterKeys.isNotEmpty()
+
+  private suspend fun currentAccountFilterKeys(): Set<String> {
+    val keys = runCatching { appPreferences.settingsFlow.first().contactAccountFilterKeys }
+      .getOrDefault(activeAccountFilterKeys)
+    activeAccountFilterKeys = keys
+    return keys
+  }
 
   private fun hasReadContacts(): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
@@ -103,6 +126,16 @@ class ContactsRepository @Inject constructor(
         contentHelper.observeSystemChanges(::hasReadContacts)
           .debounce(400L)
           .collect { syncFromSystem() }
+      }
+      syncScope.launch(ioDispatcher) {
+        appPreferences.settingsFlow
+          .map { it.contactAccountFilterKeys }
+          .distinctUntilChanged()
+          .drop(1)
+          .collect { keys ->
+            activeAccountFilterKeys = keys
+            syncFromSystem()
+          }
       }
       syncScope.launch {
         combine(
@@ -253,7 +286,12 @@ class ContactsRepository @Inject constructor(
     withContext(ioDispatcher) {
       val clean = rawNumber.trim()
       if (clean.isEmpty()) return@withContext null
-      findContactByPhone(clean) ?: if (hasReadContacts()) lookupSystemContactByPhone(clean) else null
+      val filterKeys = currentAccountFilterKeys()
+      if (!initialSyncDone && filterKeys.isNotEmpty()) {
+        return@withContext if (hasReadContacts()) lookupSystemContactByPhone(clean, filterKeys) else null
+      }
+      findContactByPhone(clean)
+        ?: if (hasReadContacts()) lookupSystemContactByPhone(clean, filterKeys) else null
     }
 
   /**
@@ -265,16 +303,22 @@ class ContactsRepository @Inject constructor(
       if (!hasReadContacts()) return@withContext true to null
       val clean = rawNumber.trim()
       if (clean.isEmpty()) return@withContext false to null
+      val filterKeys = currentAccountFilterKeys()
 
-      val cached = findContactByPhone(clean)
-      if (cached != null) return@withContext true to cached
+      if (initialSyncDone || filterKeys.isEmpty()) {
+        val cached = findContactByPhone(clean)
+        if (cached != null) return@withContext true to cached
+      }
 
-      val liveMatch = lookupSystemContactByPhone(clean)
+      val liveMatch = lookupSystemContactByPhone(clean, filterKeys)
       if (liveMatch != null) return@withContext true to liveMatch
       false to null
     }
 
-  private fun lookupSystemContactByPhone(rawNumber: String): ContactPhoneEntity? = runCatching {
+  private fun lookupSystemContactByPhone(
+    rawNumber: String,
+    filterKeys: Set<String> = activeAccountFilterKeys,
+  ): ContactPhoneEntity? = runCatching {
     val lookupUri = Uri.withAppendedPath(
       ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
       Uri.encode(rawNumber),
@@ -291,20 +335,38 @@ class ContactsRepository @Inject constructor(
       null,
       null,
     )?.use { cursor ->
-      if (!cursor.moveToFirst()) return@use null
-      val contactId = cursor.getLong(0)
-      val name = cursor.getString(1)?.trim().orEmpty()
-      val photo = cursor.getString(2)?.takeIf { it.isNotBlank() }
-        ?: cursor.getString(3)?.takeIf { it.isNotBlank() }
       val analyzed = normalizer.analyze(rawNumber)
-      ContactPhoneEntity(
-        contactId = contactId,
-        rawNumber = rawNumber,
-        e164 = analyzed.e164,
-        comparisonKey = analyzed.comparisonKey,
-        displayName = name.ifBlank { analyzed.formatted.ifBlank { rawNumber } },
-        photoUri = photo,
-      )
+      while (cursor.moveToNext()) {
+        val contactId = cursor.getLong(0)
+        var name = cursor.getString(1)?.trim().orEmpty()
+        var photo = cursor.getString(2)?.takeIf { it.isNotBlank() }
+          ?: cursor.getString(3)?.takeIf { it.isNotBlank() }
+
+        if (filterKeys.isNotEmpty()) {
+          val matchInfo = contentHelper.inspectContactAccountMatch(contactId, filterKeys)
+          if (!matchInfo.isAllowed) continue
+          if (matchInfo.isMixed) {
+            val mixed = contentHelper.queryMixedAccountOverrides(
+              mixedContactIds = setOf(contactId),
+              allowedRawContactIds = matchInfo.allowedRawIds,
+            )[contactId]
+            if (mixed != null) {
+              if (!mixed.displayName.isNullOrBlank()) name = mixed.displayName
+              photo = mixed.displayPhotoUri ?: if (mixed.hasAnyPhoto) photo else null
+            }
+          }
+        }
+
+        return@use ContactPhoneEntity(
+          contactId = contactId,
+          rawNumber = rawNumber,
+          e164 = analyzed.e164,
+          comparisonKey = analyzed.comparisonKey,
+          displayName = name.ifBlank { analyzed.formatted.ifBlank { rawNumber } },
+          photoUri = photo,
+        )
+      }
+      null
     }
   }.getOrNull()
 
@@ -359,7 +421,26 @@ class ContactsRepository @Inject constructor(
   }
 
   suspend fun getContactHighResPhotoUri(contactId: Long): String? = withContext(ioDispatcher) {
-    photoStorage.getContactHighResPhotoUri(contactId, hasReadContacts())
+    if (!hasReadContacts() || contactId <= 0L) return@withContext null
+    val filterKeys = currentAccountFilterKeys()
+    if (filterKeys.isNotEmpty()) {
+      val matchInfo = contentHelper.inspectContactAccountMatch(contactId, filterKeys)
+      if (!matchInfo.isAllowed) return@withContext null
+      if (matchInfo.isMixed) {
+        val mixed = contentHelper.queryMixedAccountOverrides(
+          mixedContactIds = setOf(contactId),
+          allowedRawContactIds = matchInfo.allowedRawIds,
+        )[contactId]
+        if (mixed != null) {
+          return@withContext mixed.displayPhotoUri ?: if (mixed.hasAnyPhoto) {
+            photoStorage.getContactHighResPhotoUri(contactId, true)
+          } else {
+            null
+          }
+        }
+      }
+    }
+    photoStorage.getContactHighResPhotoUri(contactId, true)
   }
 
   suspend fun findNumbersMatchingDigits(digits: String): List<String> = withContext(ioDispatcher) {
@@ -385,9 +466,13 @@ class ContactsRepository @Inject constructor(
     syncMutex.withLock {
       runCatching {
         val region = normalizer.defaultRegion()
+        val filterKeys = currentAccountFilterKeys()
+        val accountFilterFingerprint = ContactAccountFilterCodec.canonicalFingerprint(filterKeys)
         val regionLocaleKey = "$region|${Locale.getDefault().toLanguageTag()}"
         val lastLocaleKey = syncMetaPrefs.getString("locale_region_key", null)
+        val lastAccountFilterKey = syncMetaPrefs.getString("account_filter_key", null)
         val regionOrLocaleChanged = lastLocaleKey != regionLocaleKey
+        val accountFilterChanged = lastAccountFilterKey != accountFilterFingerprint
 
         val existingContacts = contactCacheDao.getAllContacts()
         val existingById = existingContacts.associateBy { it.contactId }
@@ -395,10 +480,16 @@ class ContactsRepository @Inject constructor(
           .associate { it.contactId to it.phoneCount }
         val phonesTableEmpty = existingPhoneCounts.isEmpty()
 
-        val phonesByContact = contentHelper.queryPhonesByContact()
-        val emailsByContact = contentHelper.queryEmailsByContact()
+        val rawFilter = contentHelper.resolveAllowedRawContacts(filterKeys)
+        val mixedOverrides = if (rawFilter != null && rawFilter.mixedContactIds.isNotEmpty()) {
+          contentHelper.queryMixedAccountOverrides(rawFilter.mixedContactIds, rawFilter.allowedRawContactIds)
+        } else {
+          emptyMap()
+        }
+        val phonesByContact = contentHelper.queryPhonesByContact(rawFilter?.allowedRawContactIds)
+        val emailsByContact = contentHelper.queryEmailsByContact(rawFilter?.allowedRawContactIds)
         val reusedIds = HashSet<Long>(existingById.size)
-        val allowSkip = !regionOrLocaleChanged && !phonesTableEmpty
+        val allowSkip = !regionOrLocaleChanged && !accountFilterChanged && !phonesTableEmpty
         val entities = contentHelper.queryContacts(
           phonesByContact = phonesByContact,
           emailsByContact = emailsByContact,
@@ -407,6 +498,8 @@ class ContactsRepository @Inject constructor(
           existingPhoneCounts = existingPhoneCounts,
           allowSkip = allowSkip,
           reusedIdsOut = reusedIds,
+          allowedContactIds = rawFilter?.allowedContactIds,
+          mixedOverrides = mixedOverrides,
         )
 
         val entitiesById = entities.associateBy { it.contactId }
@@ -442,7 +535,7 @@ class ContactsRepository @Inject constructor(
             prev == null || prev != entity
           }
 
-          val needFullPhoneSeed = phoneEntitiesByContact.isNotEmpty() && phonesTableEmpty
+          val needFullPhoneSeed = (phoneEntitiesByContact.isNotEmpty() && phonesTableEmpty) || accountFilterChanged
           if (deletedIds.isEmpty() && changedEntities.isEmpty() && !needFullPhoneSeed) {
             return@withTransaction
           }
@@ -478,16 +571,21 @@ class ContactsRepository @Inject constructor(
               }
             }
           }
+          contactPhoneDao.deleteOrphaned()
         }
-        if (regionOrLocaleChanged) {
-          syncMetaPrefs.edit().putString("locale_region_key", regionLocaleKey).apply()
+        initialSyncDone = true
+        if (regionOrLocaleChanged || accountFilterChanged) {
+          syncMetaPrefs.edit()
+            .putString("locale_region_key", regionLocaleKey)
+            .putString("account_filter_key", accountFilterFingerprint)
+            .apply()
         }
-        if (invalidatedPhotoUris.size > 30) {
+        if (accountFilterChanged || invalidatedPhotoUris.size > 30) {
           ContactPhotoLoader.clear()
         } else {
           invalidatedPhotoUris.forEach { ContactPhotoLoader.invalidate(it) }
         }
-        if (didMutate) {
+        if (didMutate || accountFilterChanged) {
           _contactCacheRevision.update { it + 1L }
         }
       }
@@ -527,7 +625,24 @@ class ContactsRepository @Inject constructor(
 
       if (!found) return@withContext null
 
-      val primaryRaw = contentHelper.findPrimaryWritableRawContact(contactId)
+      val filterKeys = currentAccountFilterKeys()
+      val matchInfo = if (filterKeys.isNotEmpty()) {
+        contentHelper.inspectContactAccountMatch(contactId, filterKeys)
+      } else {
+        null
+      }
+      if (matchInfo != null && matchInfo.isMixed) {
+        val mixed = contentHelper.queryMixedAccountOverrides(
+          mixedContactIds = setOf(contactId),
+          allowedRawContactIds = matchInfo.allowedRawIds,
+        )[contactId]
+        if (mixed != null) {
+          if (!mixed.displayName.isNullOrBlank()) displayName = mixed.displayName
+          photoUri = mixed.displayPhotoUri ?: if (mixed.hasAnyPhoto) photoUri else null
+        }
+      }
+
+      val primaryRaw = contentHelper.findPrimaryWritableRawContact(contactId, filterKeys)
       var structuredNameDataId: Long? = null
       var firstName = ""
       var lastName = ""
@@ -543,15 +658,16 @@ class ContactsRepository @Inject constructor(
       val replacedEmailIds = mutableListOf<Long>()
       val region = normalizer.defaultRegion()
 
-      val dataSelection = if (forEdit && primaryRaw != null) {
-        "${ContactsContract.Data.RAW_CONTACT_ID} = ?"
-      } else {
-        "${ContactsContract.Data.CONTACT_ID} = ?"
-      }
-      val dataSelectionArgs = if (forEdit && primaryRaw != null) {
-        arrayOf(primaryRaw.rawContactId.toString())
-      } else {
-        arrayOf(contactId.toString())
+      val (dataSelection, dataSelectionArgs) = when {
+        forEdit && primaryRaw != null ->
+          "${ContactsContract.Data.RAW_CONTACT_ID} = ?" to arrayOf(primaryRaw.rawContactId.toString())
+        matchInfo != null && matchInfo.isMixed && matchInfo.allowedRawIds.isNotEmpty() -> {
+          val allowedList = matchInfo.allowedRawIds.toList()
+          val placeholders = allowedList.joinToString(",") { "?" }
+          "${ContactsContract.Data.RAW_CONTACT_ID} IN ($placeholders)" to allowedList.map { it.toString() }.toTypedArray()
+        }
+        else ->
+          "${ContactsContract.Data.CONTACT_ID} = ?" to arrayOf(contactId.toString())
       }
 
       runCatching {
@@ -1134,6 +1250,10 @@ class ContactsRepository @Inject constructor(
 
   suspend fun getWritableAccounts(): List<ContactAccount> = withContext(ioDispatcher) {
     contentHelper.getWritableAccounts(hasReadContacts())
+  }
+
+  suspend fun getContactAccountOptions(): List<ContactAccountOption> = withContext(ioDispatcher) {
+    contentHelper.getContactAccountOptions(hasReadContacts())
   }
 
   fun cleanupTempCroppedPhoto(uriString: String?) =

@@ -361,7 +361,7 @@
     <string name="app_whats_new_title">Що нового у v%1$s</string>
     <string name="whats_new_ok">Зрозуміло</string>
     <string name="github_update_confirm_message">Нова версія v%1$s готова до завантаження й встановлення.</string>
-    <string name="app_whats_new_fallback">• Виправлено зникнення фото контакту на екрані дзвінка (точна перевірка HD-фото + резервний декодер і чіткіші аватари)\n• Виправлено обрізання тексту кнопки «Зателефонувати» у картці контакту\n• Розширено «Діагностику»: додано статус оптимізації батареї та код причини завершення дзвінка</string>
+    <string name="app_whats_new_fallback">• У Налаштуваннях додано розділ «Контакти» з вибором акаунтів (пошта Google, Пристрій, SIM — один або кілька)\n• Обрані акаунти діють всюди однаково: у Контактах, Обраних, на екрані вхідних і вихідних дзвінків, в історії, SMS і при створенні нових контактів\n• Усунено підмішування імен і аватарок із прихованих акаунтів (включно з об’єднаними контактами та кешем номерів)</string>
     <string name="github_update_available">Доступне оновлення: v%1$s</string>
     <string name="github_update_dialog_title">Оновлення v%1$s</string>
     <string name="github_update_download_btn">Завантажити й встановити</string>
@@ -407,4 +407,23 @@
     <string name="settings_diagnostics_share_btn">Поділитися</string>
     <string name="settings_diagnostics_copied">Діагностику скопійовано в буфер обміну.</string>
     <string name="settings_diagnostics_share_title">Діагностика Babofon</string>
+
+    <!-- Фільтр акаунтів контактів -->
+    <string name="settings_contacts_section">Контакти</string>
+    <string name="settings_contact_accounts_title">Акаунти контактів</string>
+    <string name="settings_contact_accounts_desc">Показувати контакти й визначати абонента під час дзвінків і SMS лише з обраних акаунтів</string>
+    <string name="settings_contact_accounts_dialog_title">Акаунти контактів</string>
+    <string name="settings_contact_accounts_all">Усі акаунти</string>
+    <string name="settings_contact_accounts_all_desc">Використовувати контакти з усіх акаунтів на телефоні</string>
+    <string name="settings_contact_accounts_empty">Акаунтів контактів не знайдено</string>
+    <string name="settings_contact_accounts_type_google">Акаунт Google</string>
+    <string name="settings_contact_accounts_type_device">Збережено на пристрої</string>
+    <string name="settings_contact_accounts_type_sim">SIM-карта</string>
+    <string name="settings_contact_accounts_selected_count">Обрано акаунтів: %1$d</string>
+    <plurals name="contact_account_count">
+        <item quantity="one">%1$d контакт</item>
+        <item quantity="few">%1$d контакти</item>
+        <item quantity="many">%1$d контактів</item>
+        <item quantity="other">%1$d контактів</item>
+    </plurals>
 </resources>

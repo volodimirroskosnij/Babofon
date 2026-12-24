@@ -345,7 +345,7 @@
     <string name="app_whats_new_title">What\'s new in v%1$s</string>
     <string name="whats_new_ok">Got it</string>
     <string name="github_update_confirm_message">Version v%1$s is ready to download and install.</string>
-    <string name="app_whats_new_fallback">• Fixed missing contact photos on the call screen (accurate high-res photo lookup + decoder fallback and sharper avatars)\n• Fixed truncated Call button text on the contact detail screen\n• Expanded Diagnostics with battery optimization status and privacy-safe call end reason</string>
+    <string name="app_whats_new_fallback">• Added Contact accounts filter in Settings (Contacts section) with multi-select for Google emails, Device, and SIM\n• Selected accounts now apply consistently across Contacts, Favorites, incoming/outgoing calls, Call Log, SMS, and new contact creation\n• Prevented mixed/aggregated accounts and orphaned phone cache rows from leaking hidden contact names or avatars</string>
     <string name="github_update_available">Update available: v%1$s</string>
     <string name="github_update_dialog_title">Update v%1$s</string>
     <string name="github_update_download_btn">Download &amp; Install</string>
@@ -391,4 +391,21 @@
     <string name="settings_diagnostics_share_btn">Share</string>
     <string name="settings_diagnostics_copied">Diagnostics copied to clipboard.</string>
     <string name="settings_diagnostics_share_title">Babofon Diagnostics</string>
+
+    <!-- Contact account filter -->
+    <string name="settings_contacts_section">Contacts</string>
+    <string name="settings_contact_accounts_title">Contact accounts</string>
+    <string name="settings_contact_accounts_desc">Show contacts and identify callers/SMS only from selected accounts</string>
+    <string name="settings_contact_accounts_dialog_title">Contact accounts</string>
+    <string name="settings_contact_accounts_all">All accounts</string>
+    <string name="settings_contact_accounts_all_desc">Use contacts from every account on this phone</string>
+    <string name="settings_contact_accounts_empty">No contact accounts found</string>
+    <string name="settings_contact_accounts_type_google">Google account</string>
+    <string name="settings_contact_accounts_type_device">Saved on device</string>
+    <string name="settings_contact_accounts_type_sim">SIM card</string>
+    <string name="settings_contact_accounts_selected_count">%1$d accounts selected</string>
+    <plurals name="contact_account_count">
+        <item quantity="one">%1$d contact</item>
+        <item quantity="other">%1$d contacts</item>
+    </plurals>
 </resources>
