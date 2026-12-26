@@ -1,16 +1,16 @@
 {
-  "tag_name": "v0.5.2",
-  "body": "• У Налаштуваннях додано розділ «Контакти» з вибором акаунтів (пошта Google, Пристрій, SIM — один або кілька)\n• Обрані акаунти діють всюди однаково: у Контактах, Обраних, на екрані вхідних і вихідних дзвінків, в історії, SMS і при створенні нових контактів\n• Усунено підмішування імен і аватарок із прихованих акаунтів (включно з об’єднаними контактами та кешем номерів)",
+  "tag_name": "v0.5.3",
+  "body": "• По замовчуванню жоден акаунт контактів не обрано («Нічого не обрано») — ви самі обираєте потрібну пошту/пристрій у Контактах або Налаштуваннях\n• Оновлено екран першого запуску (акуратний макет, вбудований перемикач мови Авто / Укр / Eng та вибір акаунтів контактів)\n• Виправлено 31 баг у фільтрації контактів, редагуванні, шифрованому бекапі, дзвінках, пропущених сповіщеннях, SMS, чорному списку, навігації та локалізації\n• Розширено автоматичне тестування до 125 тестів (юніт-тести, Room DAO та Compose UI)",
   "assets": [
     {
-      "name": "babofon-v0.5.2.apk",
-      "size": 2516096,
-      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.2/babofon-v0.5.2.apk"
+      "name": "babofon-v0.5.3.apk",
+      "size": 2531448,
+      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.3/babofon-v0.5.3.apk"
     },
     {
-      "name": "babofon-v0.5.2.apk.sha256",
+      "name": "babofon-v0.5.3.apk.sha256",
       "size": 85,
-      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.2/babofon-v0.5.2.apk.sha256"
+      "browser_download_url": "https://github.com/volodimirroskosnij/Babofon/releases/download/v0.5.3/babofon-v0.5.3.apk.sha256"
     }
   ]
 }
