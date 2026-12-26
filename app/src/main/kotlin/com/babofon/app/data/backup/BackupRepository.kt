@@ -18,6 +18,8 @@ import com.babofon.app.core.phone.PhoneNumberNormalizer
 import com.babofon.app.core.telecom.SimManager
 import com.babofon.app.data.blocklist.BlockActionResult
 import com.babofon.app.data.blocklist.BlocklistRepository
+import com.babofon.app.data.contacts.ContactAccountFilter
+import com.babofon.app.data.contacts.ContactAccountFilterMode
 import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.data.editor.ScreenLayoutRepository
 import com.babofon.app.data.local.AppDatabase
@@ -134,6 +136,8 @@ class BackupRepository @Inject constructor(
       silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled,
       cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled,
       screenLayoutsJson = screenLayoutRepository.exportAllAsJson(),
+      contactAccountFilterMode = settings.contactAccountFilter.mode.name,
+      contactAccountFilterKeys = settings.contactAccountFilter.selectedKeys.sorted(),
     )
 
     val manifest = JSONObject().apply {
@@ -285,6 +289,18 @@ class BackupRepository @Inject constructor(
       if (settingsPayload.hasAccountPref) {
         appPreferences.setPreferredAccount(settingsPayload.preferredAccountName, settingsPayload.preferredAccountType)
       }
+      settingsPayload.contactAccountFilterMode?.let { modeName ->
+        runCatching { ContactAccountFilterMode.valueOf(modeName) }.getOrNull()?.let { mode ->
+          val restoredFilter = when (mode) {
+            ContactAccountFilterMode.NONE -> ContactAccountFilter.None
+            ContactAccountFilterMode.ALL -> ContactAccountFilter.All
+            ContactAccountFilterMode.SELECTED -> ContactAccountFilter.selected(
+              settingsPayload.contactAccountFilterKeys.toSet(),
+            )
+          }
+          appPreferences.setContactAccountFilter(restoredFilter)
+        }
+      }
       settingsPayload.appLanguage?.let { langName ->
         runCatching { AppLanguage.valueOf(langName) }.getOrNull()?.let { lang ->
           if (appLocaleManager.setLanguage(lang)) {
@@ -375,8 +391,13 @@ class BackupRepository @Inject constructor(
         }
       }
       if (contactsAdded > 0) {
+        contactsRepository.ensureAccountIncludedInFilter(targetAccount)
+        contactsRepository.syncFromSystem()
+      } else if (settingsPayload?.contactAccountFilterMode != null) {
         contactsRepository.syncFromSystem()
       }
+    } else if (settingsPayload?.contactAccountFilterMode != null) {
+      contactsRepository.syncFromSystem()
     }
 
     // 4. Call Log with deduplication

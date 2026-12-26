@@ -25,77 +25,145 @@ class ContactAccountFilterTest {
     assertEquals("main@gmail.com", parsedGmail?.accountName)
     assertEquals("com.google", parsedGmail?.accountType)
 
-    val weirdKey = ContactAccountFilterCodec.keyOf("a|b\"c", "org.example|type")
+    val weirdKey = ContactAccountFilterCodec.keyOf("a|b\"c\\d", "org.example|type")
     val parsedWeird = ContactAccountFilterCodec.parseKey(weirdKey)
-    assertEquals("a|b\"c", parsedWeird?.accountName)
+    assertEquals("a|b\"c\\d", parsedWeird?.accountName)
     assertEquals("org.example|type", parsedWeird?.accountType)
+
+    // Invalid / blank keys return null cleanly
+    assertNull(ContactAccountFilterCodec.parseKey(""))
+    assertNull(ContactAccountFilterCodec.parseKey("   "))
+    assertNull(ContactAccountFilterCodec.parseKey("{not-valid-json"))
+    val emptyObjParsed = ContactAccountFilterCodec.parseKey("{}")
+    assertNull(emptyObjParsed?.accountName)
+    assertNull(emptyObjParsed?.accountType)
   }
 
   @Test
-  fun matches_handlesAllModeAndMultiSelect() {
+  fun defaultFilterIsNoneAndMatchesHandlesNoneSelectedAndAll() {
     val mainKey = ContactAccountFilterCodec.keyOf("main@gmail.com", "com.google")
     val localKey = ContactAccountFilterCodec.keyOf(null, null)
 
-    // Empty filter => All accounts allowed
-    assertTrue(ContactAccountFilterCodec.matches(emptySet(), "test@gmail.com", "com.google"))
-    assertTrue(ContactAccountFilterCodec.matches(emptySet(), null, null))
+    // Default None => nothing matches
+    val defaultFilter = ContactAccountFilter()
+    assertTrue(defaultFilter.isNone)
+    assertTrue(defaultFilter.isFiltered)
+    assertFalse(defaultFilter.matches("main@gmail.com", "com.google"))
+    assertFalse(defaultFilter.matches(null, null))
+    assertEquals("NONE", defaultFilter.canonicalFingerprint())
+    assertEquals("NONE", defaultFilter.diagnosticsLabel())
 
-    // Single email selected => excludes other Gmail and Device
-    val onlyMain = setOf(mainKey)
-    assertTrue(ContactAccountFilterCodec.matches(onlyMain, "main@gmail.com", "com.google"))
-    assertFalse(ContactAccountFilterCodec.matches(onlyMain, "test@gmail.com", "com.google"))
-    assertFalse(ContactAccountFilterCodec.matches(onlyMain, null, null))
+    // Explicit All => everything matches
+    assertTrue(ContactAccountFilter.All.isAll)
+    assertFalse(ContactAccountFilter.All.isFiltered)
+    assertTrue(ContactAccountFilter.All.matches("test@gmail.com", "com.google"))
+    assertTrue(ContactAccountFilter.All.matches(null, null))
+    assertEquals("ALL", ContactAccountFilter.All.diagnosticsLabel())
+
+    // Blank-only selected keys collapse to None
+    assertEquals(ContactAccountFilter.None, ContactAccountFilter.selected(setOf("", "   ")))
+
+    // Selected single email => excludes other Gmail and Device
+    val onlyMain = ContactAccountFilter.selected(setOf(mainKey))
+    assertTrue(onlyMain.matches("main@gmail.com", "com.google"))
+    assertFalse(onlyMain.matches("test@gmail.com", "com.google"))
+    assertFalse(onlyMain.matches(null, null))
+    assertEquals("CUSTOM(1)", onlyMain.diagnosticsLabel())
 
     // Multi-select (Google + Device)
-    val multi = setOf(mainKey, localKey)
-    assertTrue(ContactAccountFilterCodec.matches(multi, "main@gmail.com", "com.google"))
-    assertTrue(ContactAccountFilterCodec.matches(multi, null, null))
-    assertFalse(ContactAccountFilterCodec.matches(multi, "test@gmail.com", "com.google"))
+    val multi = ContactAccountFilter.selected(setOf(mainKey, localKey))
+    assertTrue(multi.matches("main@gmail.com", "com.google"))
+    assertTrue(multi.matches(null, null))
+    assertFalse(multi.matches("test@gmail.com", "com.google"))
+    assertEquals("CUSTOM(2)", multi.diagnosticsLabel())
   }
 
   @Test
-  fun toggleKey_transitionsCleanlyBetweenAllSingleAndMultiSelect() {
+  fun includingAccount_keepsCreatedOrRestoredContactsVisible() {
+    val mainKey = ContactAccountFilterCodec.keyOf("main@gmail.com", "com.google")
+    val workKey = ContactAccountFilterCodec.keyOf("work@gmail.com", "com.google")
+
+    // From None -> turns into SELECTED(main)
+    val fromNone = ContactAccountFilter.None.includingAccount("main@gmail.com", "com.google")
+    assertEquals(ContactAccountFilter.selected(setOf(mainKey)), fromNone)
+    assertTrue(fromNone.matches("main@gmail.com", "com.google"))
+
+    // From SELECTED(main) -> adding work produces SELECTED(main, work)
+    val addedWork = fromNone.includingAccount("work@gmail.com", "com.google")
+    assertEquals(ContactAccountFilter.selected(setOf(mainKey, workKey)), addedWork)
+
+    // Adding already-matched account is a no-op
+    assertEquals(addedWork, addedWork.includingAccount("main@gmail.com", "com.google"))
+
+    // From ALL -> remains ALL
+    assertEquals(ContactAccountFilter.All, ContactAccountFilter.All.includingAccount("main@gmail.com", "com.google"))
+
+    // Including local device account from NONE
+    val localOnly = ContactAccountFilter.None.includingAccount(null, null)
+    assertTrue(localOnly.matches(null, null))
+    assertFalse(localOnly.matches("main@gmail.com", "com.google"))
+  }
+
+  @Test
+  fun toggleAccount_transitionsCleanlyBetweenNoneSelectedAndAll() {
     val k1 = ContactAccountFilterCodec.keyOf("one@gmail.com", "com.google")
     val k2 = ContactAccountFilterCodec.keyOf("two@gmail.com", "com.google")
+    val allKnown = setOf(k1, k2)
 
-    // From All -> single selected
-    val s1 = ContactAccountFilterCodec.toggleKey(emptySet(), k1)
-    assertEquals(setOf(k1), s1)
+    // Blank key is ignored
+    assertEquals(ContactAccountFilter.None, ContactAccountFilterCodec.toggleAccount(ContactAccountFilter.None, "  ", allKnown))
+
+    // From None -> single selected
+    val s1 = ContactAccountFilterCodec.toggleAccount(ContactAccountFilter.None, k1, allKnown)
+    assertEquals(ContactAccountFilter.selected(setOf(k1)), s1)
 
     // Add second account
-    val s2 = ContactAccountFilterCodec.toggleKey(s1, k2)
-    assertEquals(setOf(k1, k2), s2)
+    val s2 = ContactAccountFilterCodec.toggleAccount(s1, k2, allKnown)
+    assertEquals(ContactAccountFilter.selected(setOf(k1, k2)), s2)
 
     // Remove first account -> only second remains
-    val s3 = ContactAccountFilterCodec.toggleKey(s2, k1)
-    assertEquals(setOf(k2), s3)
+    val s3 = ContactAccountFilterCodec.toggleAccount(s2, k1, allKnown)
+    assertEquals(ContactAccountFilter.selected(setOf(k2)), s3)
 
-    // Remove last account -> reverts to All (emptySet)
-    val s4 = ContactAccountFilterCodec.toggleKey(s3, k2)
-    assertTrue(s4.isEmpty())
+    // Remove last account -> reverts to None (NOT All!)
+    val s4 = ContactAccountFilterCodec.toggleAccount(s3, k2, allKnown)
+    assertEquals(ContactAccountFilter.None, s4)
+
+    // From All -> unchecking k1 keeps only k2
+    val fromAll = ContactAccountFilterCodec.toggleAccount(ContactAccountFilter.All, k1, allKnown)
+    assertEquals(ContactAccountFilter.selected(setOf(k2)), fromAll)
+
+    // From All when only 1 account exists -> unchecking it returns None
+    val fromSingleAll = ContactAccountFilterCodec.toggleAccount(ContactAccountFilter.All, k1, setOf(k1))
+    assertEquals(ContactAccountFilter.None, fromSingleAll)
   }
 
   @Test
-  fun canonicalFingerprint_isOrderIndependentAndCategorySortingPrioritizesGoogle() {
+  fun optionHelpersAndCategorySorting_prioritizeGoogleThenDeviceThenSimThenMessengers() {
+    val localOpt = ContactAccountOption(null, null, contactCount = 5)
+    assertTrue(localOpt.isLocalDevice)
+    assertEquals(ContactAccountFilterCodec.LOCAL_KEY, localOpt.key)
+
+    val googleOpt = ContactAccountOption("user@gmail.com", "com.google", contactCount = 12)
+    assertFalse(googleOpt.isLocalDevice)
+
     val k1 = ContactAccountFilterCodec.keyOf("a@gmail.com", "com.google")
     val k2 = ContactAccountFilterCodec.keyOf("b@gmail.com", "com.google")
-    assertEquals("ALL", ContactAccountFilterCodec.canonicalFingerprint(emptySet()))
+    assertEquals("NONE", ContactAccountFilter.None.canonicalFingerprint())
+    assertEquals("ALL", ContactAccountFilter.All.canonicalFingerprint())
     assertEquals(
-      ContactAccountFilterCodec.canonicalFingerprint(setOf(k1, k2)),
-      ContactAccountFilterCodec.canonicalFingerprint(setOf(k2, k1)),
+      ContactAccountFilter.selected(setOf(k1, k2)).canonicalFingerprint(),
+      ContactAccountFilter.selected(setOf(k2, k1)).canonicalFingerprint(),
     )
 
-    assertTrue(
-      ContactAccountFilterCodec.accountCategoryPriority("com.google") <
-        ContactAccountFilterCodec.accountCategoryPriority(null),
-    )
-    assertTrue(
-      ContactAccountFilterCodec.accountCategoryPriority(null) <
-        ContactAccountFilterCodec.accountCategoryPriority("com.android.sim"),
-    )
-    assertTrue(
-      ContactAccountFilterCodec.accountCategoryPriority("com.android.sim") <
-        ContactAccountFilterCodec.accountCategoryPriority("com.whatsapp"),
-    )
+    assertEquals(0, ContactAccountFilterCodec.accountCategoryPriority("com.google"))
+    assertEquals(1, ContactAccountFilterCodec.accountCategoryPriority(null))
+    assertEquals(1, ContactAccountFilterCodec.accountCategoryPriority("vnd.sec.contact.phone"))
+    assertEquals(1, ContactAccountFilterCodec.accountCategoryPriority("com.oplus.contacts.local"))
+    assertEquals(1, ContactAccountFilterCodec.accountCategoryPriority("com.oneplus.account.local"))
+    assertEquals(2, ContactAccountFilterCodec.accountCategoryPriority("com.android.sim"))
+    assertEquals(2, ContactAccountFilterCodec.accountCategoryPriority("com.android.contacts.usim"))
+    assertEquals(3, ContactAccountFilterCodec.accountCategoryPriority("com.whatsapp"))
+    assertEquals(3, ContactAccountFilterCodec.accountCategoryPriority("org.telegram.messenger"))
   }
 }

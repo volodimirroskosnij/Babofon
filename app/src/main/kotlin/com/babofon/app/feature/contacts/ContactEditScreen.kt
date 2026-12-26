@@ -87,6 +87,12 @@ fun ContactEditScreen(
     }
   }
 
+  LaunchedEffect(viewModel) {
+    viewModel.saveCompletedEvents.collect {
+      onSaved()
+    }
+  }
+
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
@@ -136,7 +142,7 @@ fun ContactEditScreen(
         actions = {
           if (!state.isMissingContact) {
             TextButton(
-              onClick = { viewModel.save(onSaved) },
+              onClick = viewModel::save,
               enabled = !state.isLoading && !state.isSaving,
             ) {
               if (state.isSaving) {

@@ -9,12 +9,17 @@ import com.babofon.app.data.updates.GitHubUpdateRepository
 import com.babofon.app.ui.editor.IncomingCallLayoutConfig
 import com.babofon.app.ui.theme.RemoteThemePack
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -42,13 +47,18 @@ class InterfaceEditorViewModel @Inject constructor(
   private val _isSaving = MutableStateFlow(false)
   val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
-  fun saveIncomingCallLayout(layout: IncomingCallLayoutConfig, onSaved: () -> Unit = {}) {
+  private val _saveCompletedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+  val saveCompletedEvents: SharedFlow<Unit> = _saveCompletedEvents.asSharedFlow()
+
+  fun saveIncomingCallLayout(layout: IncomingCallLayoutConfig) {
     if (_isSaving.value) return
     _isSaving.value = true
     viewModelScope.launch {
       try {
-        screenLayoutRepository.saveIncomingCallLayout(layout)
-        onSaved()
+        withContext(NonCancellable) {
+          screenLayoutRepository.saveIncomingCallLayout(layout)
+        }
+        _saveCompletedEvents.tryEmit(Unit)
       } finally {
         _isSaving.value = false
       }

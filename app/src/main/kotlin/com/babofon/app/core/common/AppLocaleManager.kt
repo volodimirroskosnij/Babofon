@@ -38,14 +38,27 @@ class AppLocaleManager @Inject constructor(
           ?.takeIf { it.isNotBlank() }
       } finally {
         StrictMode.setThreadPolicy(oldPolicy)
-      } ?: return base
-      val locale = Locale.forLanguageTag(tag)
+      }
+      val locale = if (tag != null) {
+        Locale.forLanguageTag(tag)
+      } else {
+        runCatching {
+          Resources.getSystem().configuration.locales.takeIf { !it.isEmpty }?.get(0)
+        }.getOrNull() ?: return base
+      }
+      val currentLocale = base.resources.configuration.locales.takeIf { !it.isEmpty }?.get(0)
+      if (currentLocale != null && currentLocale.toLanguageTag() == locale.toLanguageTag()) {
+        return base
+      }
       Locale.setDefault(locale)
       val config = Configuration(base.resources.configuration)
       config.setLocales(LocaleList(locale))
       config.setLayoutDirection(locale)
       return base.createConfigurationContext(config)
     }
+
+    /** Returns a Context reflecting the latest runtime app language on API 26–32 (no-op on API 33+). */
+    fun localizedContext(base: Context): Context = wrapContext(base)
   }
 
   fun readCurrentLanguage(): AppLanguage {
@@ -91,7 +104,7 @@ class AppLocaleManager @Inject constructor(
       } else {
         putString(KEY_LANGUAGE_TAG, tag)
       }
-    }.apply()
+    }.commit()
     if (tag != null) {
       Locale.setDefault(Locale.forLanguageTag(tag))
     } else {

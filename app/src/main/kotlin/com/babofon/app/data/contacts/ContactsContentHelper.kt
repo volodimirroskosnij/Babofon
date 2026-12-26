@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.core.phone.PhoneNumberNormalizer
 import com.babofon.app.data.local.ContactCacheEntity
 import com.babofon.app.feature.contacts.model.ContactAccount
@@ -169,8 +170,15 @@ class ContactsContentHelper @Inject constructor(
       )
   }
 
-  fun resolveAllowedRawContacts(filterKeys: Set<String>): RawAccountFilterResult? {
-    if (filterKeys.isEmpty()) return null
+  fun resolveAllowedRawContacts(filter: ContactAccountFilter): RawAccountFilterResult? {
+    if (filter.isAll) return null
+    if (filter.isNone) {
+      return RawAccountFilterResult(
+        allowedContactIds = emptySet(),
+        allowedRawContactIds = emptySet(),
+        mixedContactIds = emptySet(),
+      )
+    }
     val allowedContacts = HashSet<Long>()
     val disallowedContacts = HashSet<Long>()
     val allowedRaws = HashSet<Long>()
@@ -193,7 +201,7 @@ class ContactsContentHelper @Inject constructor(
           if (contactId <= 0L) continue
           val name = cursor.getString(2)
           val type = cursor.getString(3)
-          if (ContactAccountFilterCodec.matches(filterKeys, name, type)) {
+          if (filter.matches(name, type)) {
             allowedContacts.add(contactId)
             allowedRaws.add(rawId)
           } else {
@@ -213,9 +221,12 @@ class ContactsContentHelper @Inject constructor(
     )
   }
 
-  fun inspectContactAccountMatch(contactId: Long, filterKeys: Set<String>): ContactAccountMatchInfo {
-    if (filterKeys.isEmpty()) {
+  fun inspectContactAccountMatch(contactId: Long, filter: ContactAccountFilter): ContactAccountMatchInfo {
+    if (filter.isAll) {
       return ContactAccountMatchInfo(isAllowed = true, isMixed = false, allowedRawIds = emptySet())
+    }
+    if (filter.isNone) {
+      return ContactAccountMatchInfo(isAllowed = false, isMixed = false, allowedRawIds = emptySet())
     }
     val allowedRaws = HashSet<Long>()
     var hasDisallowed = false
@@ -235,7 +246,7 @@ class ContactsContentHelper @Inject constructor(
           val rawId = cursor.getLong(0)
           val name = cursor.getString(1)
           val type = cursor.getString(2)
-          if (ContactAccountFilterCodec.matches(filterKeys, name, type)) {
+          if (filter.matches(name, type)) {
             allowedRaws.add(rawId)
           } else {
             hasDisallowed = true
@@ -505,8 +516,9 @@ class ContactsContentHelper @Inject constructor(
 
   fun findPrimaryWritableRawContact(
     contactId: Long,
-    filterKeys: Set<String> = emptySet(),
+    filter: ContactAccountFilter = ContactAccountFilter.All,
   ): RawContactInfo? {
+    if (filter.isNone) return null
     val raws = mutableListOf<RawContactInfo>()
     runCatching {
       resolver.query(
@@ -531,13 +543,63 @@ class ContactsContentHelper @Inject constructor(
         }
       }
     }
-    if (filterKeys.isNotEmpty()) {
-      val filtered = raws.filter { ContactAccountFilterCodec.matches(filterKeys, it.accountName, it.accountType) }
-      if (filtered.isNotEmpty()) {
-        return pickPrimaryWritableRaw(filtered)
-      }
+    if (filter.mode == ContactAccountFilterMode.SELECTED) {
+      val filtered = raws.filter { filter.matches(it.accountName, it.accountType) }
+      return pickPrimaryWritableRaw(filtered)
     }
     return pickPrimaryWritableRaw(raws)
+  }
+
+  fun queryPhoneNumbersForRawContacts(contactId: Long, allowedRawIds: Set<Long>): List<String> {
+    if (allowedRawIds.isEmpty()) return emptyList()
+    val numbers = mutableListOf<String>()
+    runCatching {
+      resolver.query(
+        CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(CommonDataKinds.Phone.NUMBER, CommonDataKinds.Phone.RAW_CONTACT_ID),
+        "${CommonDataKinds.Phone.CONTACT_ID} = ?",
+        arrayOf(contactId.toString()),
+        null,
+      )?.use { cursor ->
+        while (cursor.moveToNext()) {
+          val rawId = cursor.getLong(1)
+          if (rawId !in allowedRawIds) continue
+          val num = cursor.getString(0)?.trim().orEmpty()
+          if (num.isNotEmpty()) numbers.add(num)
+        }
+      }
+    }
+    return numbers
+  }
+
+  fun queryPhoneNumbersForContacts(
+    contactIds: Set<Long>,
+    allowedRawContactIds: Set<Long>? = null,
+  ): List<String> {
+    if (contactIds.isEmpty()) return emptyList()
+    if (allowedRawContactIds != null && allowedRawContactIds.isEmpty()) return emptyList()
+    val result = LinkedHashSet<String>()
+    contactIds.toList().chunked(200).forEach { chunk ->
+      val placeholders = chunk.joinToString(",") { "?" }
+      val args = chunk.map { it.toString() }.toTypedArray()
+      runCatching {
+        resolver.query(
+          CommonDataKinds.Phone.CONTENT_URI,
+          arrayOf(CommonDataKinds.Phone.NUMBER, CommonDataKinds.Phone.RAW_CONTACT_ID),
+          "${CommonDataKinds.Phone.CONTACT_ID} IN ($placeholders)",
+          args,
+          null,
+        )?.use { cursor ->
+          while (cursor.moveToNext()) {
+            val rawId = cursor.getLong(1)
+            if (allowedRawContactIds != null && rawId !in allowedRawContactIds) continue
+            val num = cursor.getString(0)?.trim().orEmpty()
+            if (num.isNotEmpty()) result.add(num)
+          }
+        }
+      }
+    }
+    return result.toList()
   }
 
   fun lookupContactIdForRaw(rawContactId: Long): Long? = runCatching {
@@ -658,8 +720,12 @@ class ContactsContentHelper @Inject constructor(
         if (allowedContactIds != null && contactId !in allowedContactIds) continue
         val lookupKey = cursor.getString(1).orEmpty()
         val mixed = mixedOverrides[contactId]
-        val rawName = mixed?.displayName?.takeIf { it.isNotBlank() }
-          ?: cursor.getString(2)?.trim().orEmpty()
+        // Never leak aggregate DISPLAY_NAME_PRIMARY from an excluded raw contact on mixed contacts.
+        val rawName = if (mixed != null) {
+          mixed.displayName?.trim().orEmpty()
+        } else {
+          cursor.getString(2)?.trim().orEmpty()
+        }
         val starred = cursor.getInt(3) == 1
         val photoUri = if (mixed != null) {
           mixed.displayPhotoUri ?: if (mixed.hasAnyPhoto) cursor.getString(4) else null
@@ -696,7 +762,9 @@ class ContactsContentHelper @Inject constructor(
         }
 
         val displayName = rawName.ifEmpty {
-          primaryPhoneFormatted.ifEmpty { primaryEmail ?: context.getString(R.string.call_unknown_number) }
+          primaryPhoneFormatted.ifEmpty {
+            primaryEmail ?: AppLocaleManager.localizedContext(context).getString(R.string.call_unknown_number)
+          }
         }
 
         val normalizedPhones = phones

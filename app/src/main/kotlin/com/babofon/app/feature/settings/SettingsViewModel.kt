@@ -20,6 +20,7 @@ import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.permissions.PermissionOverviewState
 import com.babofon.app.core.permissions.PermissionsManager
 import com.babofon.app.data.blocklist.BlocklistRepository
+import com.babofon.app.data.contacts.ContactAccountFilter
 import com.babofon.app.data.contacts.ContactAccountOption
 import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.data.editor.ScreenLayoutRepository
@@ -36,9 +37,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -49,7 +54,7 @@ import javax.inject.Inject
 
 @Immutable
 data class SettingsUpdateUiState(
-  val installedVersion: String = "0.5.2",
+  val installedVersion: String = "0.5.3",
   val isCheckingRelease: Boolean = false,
   val isSyncingResources: Boolean = false,
   val isDownloadingApk: Boolean = false,
@@ -99,6 +104,12 @@ class SettingsViewModel @Inject constructor(
   private val _contactAccountOptions = MutableStateFlow<List<ContactAccountOption>>(emptyList())
   val contactAccountOptions: StateFlow<List<ContactAccountOption>> = _contactAccountOptions.asStateFlow()
 
+  private val _isLoadingContactAccounts = MutableStateFlow(false)
+  val isLoadingContactAccounts: StateFlow<Boolean> = _isLoadingContactAccounts.asStateFlow()
+
+  private val _apkReadyToInstallEvents = MutableSharedFlow<Uri>(extraBufferCapacity = 1)
+  val apkReadyToInstallEvents: SharedFlow<Uri> = _apkReadyToInstallEvents.asSharedFlow()
+
   private val _updateState = MutableStateFlow(
     SettingsUpdateUiState(installedVersion = gitHubUpdateRepository.installedVersionName()),
   )
@@ -144,14 +155,21 @@ class SettingsViewModel @Inject constructor(
 
   fun refreshContactAccounts() {
     viewModelScope.launch {
-      _contactAccountOptions.value = contactsRepository.getContactAccountOptions()
+      _isLoadingContactAccounts.value = true
+      try {
+        _contactAccountOptions.value = contactsRepository.getContactAccountOptions()
+      } finally {
+        _isLoadingContactAccounts.value = false
+      }
     }
   }
 
-  fun setContactAccountFilterKeys(keys: Set<String>) {
+  fun setContactAccountFilter(filter: ContactAccountFilter) {
     viewModelScope.launch {
-      preferences.setContactAccountFilterKeys(keys)
-      contactsRepository.syncFromSystem()
+      withContext(NonCancellable) {
+        preferences.setContactAccountFilter(filter)
+        contactsRepository.syncFromSystem()
+      }
     }
   }
 
@@ -316,7 +334,7 @@ class SettingsViewModel @Inject constructor(
     }
   }
 
-  fun downloadAvailableApk(onReady: (Uri) -> Unit) {
+  fun downloadAvailableApk() {
     val release = _updateState.value.availableRelease ?: return
     if (_updateState.value.isDownloadingApk) return
     _updateState.update {
@@ -340,7 +358,7 @@ class SettingsViewModel @Inject constructor(
               isError = false,
             )
           }
-          onReady(res.apkUri)
+          _apkReadyToInstallEvents.tryEmit(res.apkUri)
         }
         is ApkDownloadResult.Failed -> _updateState.update {
           it.copy(
@@ -355,7 +373,7 @@ class SettingsViewModel @Inject constructor(
   }
 
   fun dismissReleaseDialog() {
-    _updateState.update { it.copy(availableRelease = null, readyApkUri = null, downloadProgress = 0f) }
+    _updateState.update { it.copy(availableRelease = null, downloadProgress = 0f) }
   }
 
   fun dismissCustomizationUpdateDialog() {

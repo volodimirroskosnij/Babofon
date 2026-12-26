@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.babofon.app.core.model.DefaultSimPreference
 import com.babofon.app.core.model.ThemeMode
+import com.babofon.app.data.contacts.ContactAccountFilter
+import com.babofon.app.data.contacts.ContactAccountFilterMode
 import com.babofon.app.ui.theme.BuiltinThemeIds
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -29,7 +31,7 @@ data class UserSettings(
   val preferredAccountName: String? = null,
   val preferredAccountType: String? = null,
   val hasAccountPref: Boolean = false,
-  val contactAccountFilterKeys: Set<String> = emptySet(),
+  val contactAccountFilter: ContactAccountFilter = ContactAccountFilter.None,
   val enlargedContactPhoto: Boolean = false,
   val themePackId: String = BuiltinThemeIds.DEFAULT,
   val festiveBackgroundEnabled: Boolean = true,
@@ -57,6 +59,7 @@ class AppPreferences @Inject constructor(
     val PREFERRED_ACCOUNT_NAME = stringPreferencesKey("preferred_account_name")
     val PREFERRED_ACCOUNT_TYPE = stringPreferencesKey("preferred_account_type")
     val HAS_ACCOUNT_PREF = booleanPreferencesKey("has_account_pref")
+    val CONTACT_ACCOUNT_FILTER_MODE = stringPreferencesKey("contact_account_filter_mode")
     val CONTACT_ACCOUNT_FILTER_KEYS = stringSetPreferencesKey("contact_account_filter_keys")
     val ENLARGED_CONTACT_PHOTO = booleanPreferencesKey("enlarged_contact_photo")
     val THEME_PACK_ID = stringPreferencesKey("theme_pack_id")
@@ -84,13 +87,28 @@ class AppPreferences @Inject constructor(
         DefaultSimPreference.valueOf(prefs[Keys.DEFAULT_SIM] ?: DefaultSimPreference.ASK.name)
       }.getOrDefault(DefaultSimPreference.ASK)
       val hasAccountPref = prefs[Keys.HAS_ACCOUNT_PREF] == true
+      val savedFilterKeys = prefs[Keys.CONTACT_ACCOUNT_FILTER_KEYS]?.filter { it.isNotBlank() }?.toSet().orEmpty()
+      val rawFilterMode = prefs[Keys.CONTACT_ACCOUNT_FILTER_MODE]
+      val contactAccountFilter = when {
+        rawFilterMode != null -> {
+          val parsedMode = runCatching { ContactAccountFilterMode.valueOf(rawFilterMode) }
+            .getOrDefault(ContactAccountFilterMode.NONE)
+          when (parsedMode) {
+            ContactAccountFilterMode.ALL -> ContactAccountFilter.All
+            ContactAccountFilterMode.NONE -> ContactAccountFilter.None
+            ContactAccountFilterMode.SELECTED -> ContactAccountFilter.selected(savedFilterKeys)
+          }
+        }
+        savedFilterKeys.isNotEmpty() -> ContactAccountFilter.selected(savedFilterKeys)
+        else -> ContactAccountFilter.None
+      }
       UserSettings(
         themeMode = themeMode,
         defaultSim = defaultSim,
         preferredAccountName = if (hasAccountPref) prefs[Keys.PREFERRED_ACCOUNT_NAME] else null,
         preferredAccountType = if (hasAccountPref) prefs[Keys.PREFERRED_ACCOUNT_TYPE] else null,
         hasAccountPref = hasAccountPref,
-        contactAccountFilterKeys = prefs[Keys.CONTACT_ACCOUNT_FILTER_KEYS]?.filter { it.isNotBlank() }?.toSet().orEmpty(),
+        contactAccountFilter = contactAccountFilter,
         enlargedContactPhoto = prefs[Keys.ENLARGED_CONTACT_PHOTO] == true,
         themePackId = prefs[Keys.THEME_PACK_ID]?.takeIf { it.isNotBlank() } ?: BuiltinThemeIds.DEFAULT,
         festiveBackgroundEnabled = prefs[Keys.FESTIVE_BG_ENABLED] ?: true,
@@ -123,13 +141,19 @@ class AppPreferences @Inject constructor(
     }
   }
 
-  suspend fun setContactAccountFilterKeys(keys: Set<String>) {
-    val clean = keys.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+  suspend fun setContactAccountFilter(filter: ContactAccountFilter) {
+    val cleanKeys = filter.selectedKeys.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    val effectiveMode = if (filter.mode == ContactAccountFilterMode.SELECTED && cleanKeys.isEmpty()) {
+      ContactAccountFilterMode.NONE
+    } else {
+      filter.mode
+    }
     context.appDataStore.edit { prefs ->
-      if (clean.isEmpty()) {
-        prefs.remove(Keys.CONTACT_ACCOUNT_FILTER_KEYS)
+      prefs[Keys.CONTACT_ACCOUNT_FILTER_MODE] = effectiveMode.name
+      if (effectiveMode == ContactAccountFilterMode.SELECTED) {
+        prefs[Keys.CONTACT_ACCOUNT_FILTER_KEYS] = cleanKeys
       } else {
-        prefs[Keys.CONTACT_ACCOUNT_FILTER_KEYS] = clean
+        prefs.remove(Keys.CONTACT_ACCOUNT_FILTER_KEYS)
       }
     }
   }
@@ -189,11 +213,18 @@ class AppPreferences @Inject constructor(
         if (err is IOException) emit(emptyPreferences()) else throw err
       }
       .first()
+    val nonUpgradeKeys = setOf(
+      Keys.LAST_SEEN_APP_VERSION,
+      Keys.PENDING_UPDATE_VERSION,
+      Keys.PENDING_UPDATE_NOTES,
+      Keys.CONTACT_ACCOUNT_FILTER_MODE,
+      Keys.CONTACT_ACCOUNT_FILTER_KEYS,
+    )
     return VersionTrackingState(
       lastSeenVersion = prefs[Keys.LAST_SEEN_APP_VERSION].orEmpty(),
       pendingUpdateVersion = prefs[Keys.PENDING_UPDATE_VERSION].orEmpty(),
       pendingUpdateNotes = prefs[Keys.PENDING_UPDATE_NOTES].orEmpty(),
-      hasPriorSettings = prefs.asMap().isNotEmpty(),
+      hasPriorSettings = prefs.asMap().keys.any { it !in nonUpgradeKeys },
     )
   }
 

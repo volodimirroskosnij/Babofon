@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,6 +77,7 @@ fun SettingsScreen(
   val hasCameraPermission by viewModel.hasCameraPermission.collectAsStateWithLifecycle()
   val powerButtonEndsCallEnabled by viewModel.powerButtonEndsCallEnabled.collectAsStateWithLifecycle()
   val contactAccountOptions by viewModel.contactAccountOptions.collectAsStateWithLifecycle()
+  val isLoadingContactAccounts by viewModel.isLoadingContactAccounts.collectAsStateWithLifecycle()
   val updateState by viewModel.updateState.collectAsStateWithLifecycle()
   val lifecycleOwner = LocalLifecycleOwner.current
   val context = LocalContext.current
@@ -119,10 +121,19 @@ fun SettingsScreen(
     viewModel.refreshSystemStatus()
   }
 
+  LaunchedEffect(viewModel) {
+    viewModel.apkReadyToInstallEvents.collect { apkUri ->
+      handleApkInstall(apkUri)
+    }
+  }
+
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSystemStatus()
+        if (pendingInstallPromptNote && viewModel.canRequestPackageInstalls()) {
+          pendingInstallPromptNote = false
+        }
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -299,7 +310,7 @@ fun SettingsScreen(
       SectionHeader(stringResource(R.string.settings_contacts_section))
 
       ContactAccountsSettingsCard(
-        selectedKeys = settings.contactAccountFilterKeys,
+        filter = settings.contactAccountFilter,
         options = contactAccountOptions,
         onOpenPicker = {
           viewModel.refreshContactAccounts()
@@ -567,7 +578,7 @@ fun SettingsScreen(
       release = release,
       updateState = updateState,
       pendingInstallPromptNote = pendingInstallPromptNote,
-      onDownload = { viewModel.downloadAvailableApk(handleApkInstall) },
+      onDownload = viewModel::downloadAvailableApk,
       onInstall = handleApkInstall,
       onDismiss = {
         pendingInstallPromptNote = false
@@ -587,9 +598,10 @@ fun SettingsScreen(
 
   if (showContactAccountsDialog) {
     ContactAccountsPickerDialog(
-      initialSelectedKeys = settings.contactAccountFilterKeys,
+      initialFilter = settings.contactAccountFilter,
       options = contactAccountOptions,
-      onSave = viewModel::setContactAccountFilterKeys,
+      isLoadingOptions = isLoadingContactAccounts,
+      onSave = viewModel::setContactAccountFilter,
       onDismiss = { showContactAccountsDialog = false },
     )
   }

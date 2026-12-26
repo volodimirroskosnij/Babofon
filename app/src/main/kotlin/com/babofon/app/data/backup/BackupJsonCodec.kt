@@ -18,6 +18,17 @@ object BackupJsonCodec {
       put("silentUnknownCallersEnabled", payload.silentUnknownCallersEnabled)
       put("cameraFlashBlockEnabled", payload.cameraFlashBlockEnabled)
       if (!payload.screenLayoutsJson.isNullOrBlank()) put("screenLayoutsJson", payload.screenLayoutsJson)
+      if (!payload.contactAccountFilterMode.isNullOrBlank()) {
+        put("contactAccountFilterMode", payload.contactAccountFilterMode)
+      }
+      if (payload.contactAccountFilterKeys.isNotEmpty()) {
+        val keysArr = JSONArray()
+        payload.contactAccountFilterKeys.forEach { k ->
+          val clean = k.trim()
+          if (clean.isNotEmpty()) keysArr.put(clean)
+        }
+        if (keysArr.length() > 0) put("contactAccountFilterKeys", keysArr)
+      }
       if (payload.appLanguage != null) put("appLanguage", payload.appLanguage)
       if (payload.themePackId != null) put("themePackId", payload.themePackId)
       if (payload.preferredAccountName != null) put("preferredAccountName", payload.preferredAccountName)
@@ -71,6 +82,23 @@ object BackupJsonCodec {
     val silentUnknownCallersEnabled = root.optBoolean("silentUnknownCallersEnabled", false)
     val cameraFlashBlockEnabled = root.optBoolean("cameraFlashBlockEnabled", false)
     val screenLayoutsJson = if (!root.isNull("screenLayoutsJson")) root.optString("screenLayoutsJson") else null
+    val contactAccountFilterMode = if (!root.isNull("contactAccountFilterMode")) {
+      root.optString("contactAccountFilterMode").trim().ifEmpty { null }
+    } else {
+      null
+    }
+    val keysArr = root.optJSONArray("contactAccountFilterKeys")
+    val contactAccountFilterKeys = if (keysArr != null) {
+      val maxKeys = minOf(keysArr.length(), 200)
+      buildList(maxKeys) {
+        for (i in 0 until maxKeys) {
+          val k = keysArr.optString(i).trim()
+          if (k.isNotEmpty()) add(k)
+        }
+      }.distinct()
+    } else {
+      emptyList()
+    }
     return BackupSettingsPayload(
       themeMode = root.optString("themeMode", "SYSTEM"),
       defaultSim = root.optString("defaultSim", "ASK"),
@@ -88,6 +116,8 @@ object BackupJsonCodec {
       silentUnknownCallersEnabled = silentUnknownCallersEnabled,
       cameraFlashBlockEnabled = cameraFlashBlockEnabled,
       screenLayoutsJson = screenLayoutsJson,
+      contactAccountFilterMode = contactAccountFilterMode,
+      contactAccountFilterKeys = contactAccountFilterKeys,
     )
   }
 

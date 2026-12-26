@@ -62,6 +62,7 @@ class MissedCallNotificationReceiver : BroadcastReceiver() {
         callNotificationManager.cancelSystemMissedCallsNotification()
       }
 
+      val allIgnored = ArrayList(ignoredEntries)
       var remainingRegular = regularEntries
       if (broadcastIsIgnored && ignoredEntries.isEmpty()) {
         delay(500L)
@@ -72,6 +73,7 @@ class MissedCallNotificationReceiver : BroadcastReceiver() {
           callLogRepository.recordIgnoredCallEntries(retryIds)
           callLogRepository.markCallEntriesAsRead(retryIds)
           callNotificationManager.cancelSystemMissedCallsNotification()
+          allIgnored.addAll(retryIgnored)
         }
         remainingRegular = retryRegular
       }
@@ -81,12 +83,17 @@ class MissedCallNotificationReceiver : BroadcastReceiver() {
         return@goAsyncIO
       }
 
-      // Only notify if this broadcast represents a genuine non-ignored missed call
-      // (either broadcast wasn't for an ignored call, or the newest unread row is a fresh regular call).
-      val latestIsNewRegular = remainingRegular.firstOrNull()?.let { latest ->
-        ignoredEntries.none { it.timestampMillis >= latest.timestampMillis }
-      } == true
-      if (!broadcastIsIgnored || (ignoredEntries.isEmpty() && latestIsNewRegular)) {
+      val evalNow = System.currentTimeMillis()
+      val recentIgnored = ignoredCallTracker.latestRecentIgnoredRecord(evalNow)
+      val shouldNotify = MissedCallNotificationPolicy.shouldPostMissedAlert(
+        broadcastIsIgnored = broadcastIsIgnored,
+        ignoredTimestampsMillis = allIgnored.map { it.timestampMillis },
+        regularTimestampsMillis = remainingRegular.map { it.timestampMillis },
+        latestRecentIgnoredStartedAtMillis = recentIgnored?.callStartedAtMillis,
+        latestRecentIgnoredEventAtMillis = recentIgnored?.let { maxOf(it.endedAtMillis, it.ignoredAtMillis) },
+        nowMillis = evalNow,
+      )
+      if (shouldNotify) {
         callNotificationManager.showMissedCallsNotification(remainingRegular)
       }
     }

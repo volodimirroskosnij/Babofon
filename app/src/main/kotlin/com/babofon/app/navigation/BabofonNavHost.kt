@@ -80,6 +80,18 @@ fun BabofonNavHost(
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
 
+  LaunchedEffect(startAtOnboarding) {
+    if (startAtOnboarding) {
+      isOnboardingDone = false
+      if (navController.currentDestination?.route != AppRoute.Onboarding.route) {
+        navController.navigate(AppRoute.Onboarding.route) {
+          popUpTo(0) { inclusive = true }
+          launchSingleTop = true
+        }
+      }
+    }
+  }
+
   LaunchedEffect(isOnboardingDone) {
     if (isOnboardingDone) {
       mainAppViewModel.checkAppUpdateChangelog(
@@ -97,6 +109,12 @@ fun BabofonNavHost(
   LaunchedEffect(mainAppViewModel) {
     mainAppViewModel.uiMessages.collect { msg ->
       snackbarHostState.showSnackbar(msg)
+    }
+  }
+
+  LaunchedEffect(externalTab, isOnboardingDone) {
+    if (isOnboardingDone && externalTab != null) {
+      navController.popBackStack(AppRoute.MainTabs.route, inclusive = false)
     }
   }
 

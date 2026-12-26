@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
 
   companion object {
     private const val STATE_DIAL_NUMBER = "state_external_dial_number"
+    private const val STATE_EXTERNAL_TAB = "state_external_tab"
     private const val STATE_SMS_THREAD_ID = "state_external_sms_thread_id"
     private const val STATE_SMS_ADDRESS = "state_external_sms_address"
     private const val STATE_SMS_BODY = "state_external_sms_body"
@@ -81,6 +82,9 @@ class MainActivity : ComponentActivity() {
       externalSmsLaunch = extractSmsLaunch(intent)
     } else {
       externalDialNumber = savedInstanceState.getString(STATE_DIAL_NUMBER)
+      externalTab = savedInstanceState.getString(STATE_EXTERNAL_TAB)?.let { tabName ->
+        runCatching { MainTab.valueOf(tabName) }.getOrNull()
+      }
       if (savedInstanceState.getBoolean(STATE_HAS_SMS, false)) {
         externalSmsLaunch = ExternalSmsLaunch(
           threadId = savedInstanceState.getLong(STATE_SMS_THREAD_ID, -1L),
@@ -156,6 +160,7 @@ class MainActivity : ComponentActivity() {
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
     outState.putString(STATE_DIAL_NUMBER, externalDialNumber)
+    externalTab?.let { outState.putString(STATE_EXTERNAL_TAB, it.name) }
     val sms = externalSmsLaunch
     if (sms != null) {
       outState.putBoolean(STATE_HAS_SMS, true)

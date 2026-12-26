@@ -5,7 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.babofon.app.core.datastore.AppPreferences
-import com.babofon.app.data.contacts.ContactAccountFilterCodec
+import com.babofon.app.data.contacts.ContactAccountFilterMode
 import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.feature.contacts.model.ContactAccount
 import com.babofon.app.feature.contacts.model.ContactDraft
@@ -15,12 +15,17 @@ import com.babofon.app.feature.contacts.model.PhoneEntry
 import com.babofon.app.feature.contacts.model.PhoneLabel
 import com.babofon.app.feature.contacts.model.PhotoAction
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @Immutable
@@ -64,6 +69,9 @@ class ContactEditViewModel @Inject constructor(
   private val _uiState = MutableStateFlow(ContactEditUiState(isEditMode = isEditMode))
   val uiState: StateFlow<ContactEditUiState> = _uiState.asStateFlow()
 
+  private val _saveCompletedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+  val saveCompletedEvents: SharedFlow<Unit> = _saveCompletedEvents.asSharedFlow()
+
   init {
     loadInitial()
   }
@@ -72,9 +80,9 @@ class ContactEditViewModel @Inject constructor(
     viewModelScope.launch {
       val accounts = contactsRepository.getWritableAccounts()
       val prefs = appPreferences.settingsFlow.first()
-      val filterKeys = prefs.contactAccountFilterKeys
-      val filterMatchingAccounts = if (filterKeys.isNotEmpty()) {
-        accounts.filter { ContactAccountFilterCodec.matches(filterKeys, it.accountName, it.accountType) }
+      val filter = prefs.contactAccountFilter
+      val filterMatchingAccounts = if (filter.mode == ContactAccountFilterMode.SELECTED) {
+        accounts.filter { filter.matches(it.accountName, it.accountType) }
       } else {
         accounts
       }
@@ -251,7 +259,7 @@ class ContactEditViewModel @Inject constructor(
     _uiState.update { it.copy(saveError = false) }
   }
 
-  fun save(onSaved: () -> Unit) {
+  fun save() {
     val state = _uiState.value
     if (state.isSaving || state.isLoading) return
     val draft = ContactDraft(
@@ -278,20 +286,22 @@ class ContactEditViewModel @Inject constructor(
     }
     _uiState.update { it.copy(isSaving = true, saveError = false) }
     viewModelScope.launch {
-      val savedOk = if (!state.isEditMode) {
-        val createdId = contactsRepository.createContact(draft)
-        if (createdId != null) {
-          appPreferences.setPreferredAccount(state.selectedAccount.accountName, state.selectedAccount.accountType)
-          true
+      val savedOk = withContext(NonCancellable) {
+        if (!state.isEditMode) {
+          val createdId = contactsRepository.createContact(draft)
+          if (createdId != null) {
+            appPreferences.setPreferredAccount(state.selectedAccount.accountName, state.selectedAccount.accountType)
+            true
+          } else {
+            false
+          }
         } else {
-          false
+          contactsRepository.updateContact(contactId, draft)
         }
-      } else {
-        contactsRepository.updateContact(contactId, draft)
       }
       _uiState.update { it.copy(isSaving = false, saveError = !savedOk) }
       if (savedOk) {
-        onSaved()
+        _saveCompletedEvents.tryEmit(Unit)
       }
     }
   }

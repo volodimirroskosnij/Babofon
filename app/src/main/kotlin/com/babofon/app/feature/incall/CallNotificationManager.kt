@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import com.babofon.app.NotificationTrampolineActivity
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.data.calllog.UnreadMissedCall
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -35,12 +36,15 @@ class CallNotificationManager @Inject constructor(
   private val manager: NotificationManager?
     get() = context.getSystemService(NotificationManager::class.java)
 
+  private fun resCtx(): Context = AppLocaleManager.localizedContext(context)
+
   fun ensureChannels() {
     val nm = manager ?: return
+    val loc = resCtx()
     LEGACY_CHANNELS.forEach { legacyId -> runCatching { nm.deleteNotificationChannel(legacyId) } }
     val incoming = NotificationChannel(
       CHANNEL_INCOMING,
-      context.getString(R.string.notif_channel_incoming),
+      loc.getString(R.string.notif_channel_incoming),
       NotificationManager.IMPORTANCE_HIGH,
     ).apply {
       setSound(null, null)
@@ -49,7 +53,7 @@ class CallNotificationManager @Inject constructor(
     }
     val ongoing = NotificationChannel(
       CHANNEL_ONGOING,
-      context.getString(R.string.notif_channel_ongoing),
+      loc.getString(R.string.notif_channel_ongoing),
       NotificationManager.IMPORTANCE_DEFAULT,
     ).apply {
       setSound(null, null)
@@ -58,7 +62,7 @@ class CallNotificationManager @Inject constructor(
     }
     val missed = NotificationChannel(
       CHANNEL_MISSED,
-      context.getString(R.string.notif_channel_missed),
+      loc.getString(R.string.notif_channel_missed),
       NotificationManager.IMPORTANCE_DEFAULT,
     ).apply {
       lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -76,18 +80,19 @@ class CallNotificationManager @Inject constructor(
   ) {
     ensureChannels()
     val nm = manager ?: return
+    val loc = resCtx()
 
     val fullScreenPending = fullScreenInCallPendingIntent()
     val answerPending = answerInCallPendingIntent(call.callId)
     val declinePending = actionPendingIntent(CallActionReceiver.ACTION_DECLINE, 102, call.callId)
     val ignorePending = actionPendingIntent(CallActionReceiver.ACTION_IGNORE, 103, call.callId)
-    val callerName = call.displayName.ifBlank { context.getString(R.string.call_unknown_number) }
+    val callerName = call.displayName.ifBlank { loc.getString(R.string.call_unknown_number) }
     val caller = Person.Builder().setName(callerName).build()
 
     val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
       .setSmallIcon(R.drawable.ic_notif_call)
       .setContentTitle(callerName)
-      .setContentText(context.getString(R.string.notif_incoming_call))
+      .setContentText(loc.getString(R.string.notif_incoming_call))
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -99,17 +104,17 @@ class CallNotificationManager @Inject constructor(
       .setFullScreenIntent(fullScreenPending, true)
 
     if (answerLeftOfDecline) {
-      builder.addAction(R.drawable.ic_call, context.getString(R.string.call_action_answer), answerPending)
+      builder.addAction(R.drawable.ic_call, loc.getString(R.string.call_action_answer), answerPending)
       if (showIgnoreAction) {
-        builder.addAction(R.drawable.ic_notifications_off, context.getString(R.string.call_action_ignore), ignorePending)
+        builder.addAction(R.drawable.ic_notifications_off, loc.getString(R.string.call_action_ignore), ignorePending)
       }
-      builder.addAction(R.drawable.ic_call_end, context.getString(R.string.call_action_decline), declinePending)
+      builder.addAction(R.drawable.ic_call_end, loc.getString(R.string.call_action_decline), declinePending)
     } else {
-      builder.addAction(R.drawable.ic_call_end, context.getString(R.string.call_action_decline), declinePending)
+      builder.addAction(R.drawable.ic_call_end, loc.getString(R.string.call_action_decline), declinePending)
       if (showIgnoreAction) {
-        builder.addAction(R.drawable.ic_notifications_off, context.getString(R.string.call_action_ignore), ignorePending)
+        builder.addAction(R.drawable.ic_notifications_off, loc.getString(R.string.call_action_ignore), ignorePending)
       }
-      builder.addAction(R.drawable.ic_call, context.getString(R.string.call_action_answer), answerPending)
+      builder.addAction(R.drawable.ic_call, loc.getString(R.string.call_action_answer), answerPending)
     }
 
     runCatching { nm.notify(INCOMING_NOTIFICATION_ID, builder.build()) }
@@ -127,11 +132,12 @@ class CallNotificationManager @Inject constructor(
     }
     ensureChannels()
     val nm = manager ?: return
+    val loc = resCtx()
 
     val title = if (missedCalls.size == 1) {
-      context.getString(R.string.notif_missed_call_title)
+      loc.getString(R.string.notif_missed_call_title)
     } else {
-      context.resources.getQuantityString(
+      loc.resources.getQuantityString(
         R.plurals.notif_missed_calls_title,
         missedCalls.size,
         missedCalls.size,
@@ -193,20 +199,21 @@ class CallNotificationManager @Inject constructor(
 
   fun buildOngoingCallNotification(call: ActiveCallUi, isMuted: Boolean): Notification {
     ensureChannels()
+    val loc = resCtx()
     val contentPending = fullScreenInCallPendingIntent()
     val hangupPending = actionPendingIntent(CallActionReceiver.ACTION_HANGUP, 201, call.callId)
     val mutePending = actionPendingIntent(CallActionReceiver.ACTION_TOGGLE_MUTE, 202, call.callId)
 
     val statusText = when (call.status) {
-      CallStatus.HOLDING -> context.getString(R.string.call_status_holding)
-      CallStatus.DIALING, CallStatus.CONNECTING -> context.getString(R.string.call_status_dialing)
-      else -> context.getString(R.string.notif_ongoing_call)
+      CallStatus.HOLDING -> loc.getString(R.string.call_status_holding)
+      CallStatus.DIALING, CallStatus.CONNECTING -> loc.getString(R.string.call_status_dialing)
+      else -> loc.getString(R.string.notif_ongoing_call)
     }
 
-    val muteLabel = context.getString(
+    val muteLabel = loc.getString(
       if (isMuted) R.string.call_action_unmute else R.string.call_action_mute,
     )
-    val callerName = call.displayName.ifBlank { context.getString(R.string.call_unknown_number) }
+    val callerName = call.displayName.ifBlank { loc.getString(R.string.call_unknown_number) }
     val caller = Person.Builder().setName(callerName).build()
     val publicVersion = NotificationCompat.Builder(context, CHANNEL_ONGOING)
       .setSmallIcon(R.drawable.ic_notif_call)
@@ -242,18 +249,19 @@ class CallNotificationManager @Inject constructor(
    */
   fun buildOngoingCallFallbackNotification(call: ActiveCallUi, isMuted: Boolean): Notification {
     ensureChannels()
+    val loc = resCtx()
     val contentPending = fullScreenInCallPendingIntent()
     val hangupPending = actionPendingIntent(CallActionReceiver.ACTION_HANGUP, 201, call.callId)
     val mutePending = actionPendingIntent(CallActionReceiver.ACTION_TOGGLE_MUTE, 202, call.callId)
     val statusText = when (call.status) {
-      CallStatus.HOLDING -> context.getString(R.string.call_status_holding)
-      CallStatus.DIALING, CallStatus.CONNECTING -> context.getString(R.string.call_status_dialing)
-      else -> context.getString(R.string.notif_ongoing_call)
+      CallStatus.HOLDING -> loc.getString(R.string.call_status_holding)
+      CallStatus.DIALING, CallStatus.CONNECTING -> loc.getString(R.string.call_status_dialing)
+      else -> loc.getString(R.string.notif_ongoing_call)
     }
-    val muteLabel = context.getString(
+    val muteLabel = loc.getString(
       if (isMuted) R.string.call_action_unmute else R.string.call_action_mute,
     )
-    val callerName = call.displayName.ifBlank { context.getString(R.string.call_unknown_number) }
+    val callerName = call.displayName.ifBlank { loc.getString(R.string.call_unknown_number) }
     val publicVersion = NotificationCompat.Builder(context, CHANNEL_ONGOING)
       .setSmallIcon(R.drawable.ic_notif_call)
       .setContentTitle(statusText)
@@ -271,7 +279,7 @@ class CallNotificationManager @Inject constructor(
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setContentIntent(contentPending)
-      .addAction(R.drawable.ic_call_end, context.getString(R.string.call_action_hangup), hangupPending)
+      .addAction(R.drawable.ic_call_end, loc.getString(R.string.call_action_hangup), hangupPending)
       .addAction(0, muteLabel, mutePending)
     if (call.status == CallStatus.ACTIVE && call.connectTimeMillis > 0L) {
       builder.setWhen(call.connectTimeMillis)

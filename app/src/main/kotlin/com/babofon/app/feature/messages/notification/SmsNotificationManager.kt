@@ -12,6 +12,7 @@ import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import com.babofon.app.NotificationTrampolineActivity
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.data.contacts.ContactsRepository
 import com.babofon.app.data.sms.SmsSenderClassifier
 import com.babofon.app.feature.messages.receiver.SmsNotificationActionReceiver
@@ -45,6 +46,8 @@ class SmsNotificationManager @Inject constructor(
 
   private val manager: NotificationManager?
     get() = context.getSystemService(NotificationManager::class.java)
+
+  private fun resCtx(): Context = AppLocaleManager.localizedContext(context)
 
   @Volatile
   private var activeThreadId: Long = -1L
@@ -94,7 +97,7 @@ class SmsNotificationManager @Inject constructor(
     val nm = manager ?: return
     val channel = NotificationChannel(
       CHANNEL_SMS,
-      context.getString(R.string.notif_channel_sms),
+      resCtx().getString(R.string.notif_channel_sms),
       NotificationManager.IMPORTANCE_HIGH,
     )
     nm.createNotificationChannel(channel)
@@ -107,9 +110,10 @@ class SmsNotificationManager @Inject constructor(
     if (incomingKey.isNotEmpty() && incomingKey == activeAddressKey) return
     ensureChannel()
     val nm = manager ?: return
+    val loc = resCtx()
 
     val contact = if (!SmsSenderClassifier.isReadOnlySender(address)) {
-      contactsRepository.findContactByPhone(address)
+      contactsRepository.findContactByPhoneWithFallback(address)
     } else {
       null
     }
@@ -165,7 +169,7 @@ class SmsNotificationManager @Inject constructor(
 
     val markReadAction = NotificationCompat.Action.Builder(
       0,
-      context.getString(R.string.sms_mark_read),
+      loc.getString(R.string.sms_mark_read),
       markReadPending,
     )
       .setAuthenticationRequired(true)
@@ -188,7 +192,7 @@ class SmsNotificationManager @Inject constructor(
 
     if (!SmsSenderClassifier.isReadOnlySender(address)) {
       val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY)
-        .setLabel(context.getString(R.string.sms_reply))
+        .setLabel(loc.getString(R.string.sms_reply))
         .build()
       val replyIntent = Intent(context, SmsNotificationActionReceiver::class.java).apply {
         action = SmsNotificationActionReceiver.ACTION_DIRECT_REPLY
@@ -210,7 +214,7 @@ class SmsNotificationManager @Inject constructor(
       )
       val replyAction = NotificationCompat.Action.Builder(
         0,
-        context.getString(R.string.sms_reply),
+        loc.getString(R.string.sms_reply),
         replyPending,
       )
         .addRemoteInput(remoteInput)
@@ -267,7 +271,7 @@ class SmsNotificationManager @Inject constructor(
     )
     val summary = NotificationCompat.Builder(context, CHANNEL_SMS)
       .setSmallIcon(R.drawable.ic_notif_sms)
-      .setContentTitle(context.getString(R.string.nav_messages))
+      .setContentTitle(resCtx().getString(R.string.nav_messages))
       .setGroup(GROUP_SMS)
       .setGroupSummary(true)
       .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -306,10 +310,11 @@ class SmsNotificationManager @Inject constructor(
       openMessagesIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+    val loc = resCtx()
     val notification = NotificationCompat.Builder(context, CHANNEL_SMS)
       .setSmallIcon(R.drawable.ic_notif_sms)
-      .setContentTitle(context.getString(R.string.sms_mms_unsupported_title))
-      .setContentText(context.getString(R.string.sms_mms_unsupported_body))
+      .setContentTitle(loc.getString(R.string.sms_mms_unsupported_title))
+      .setContentText(loc.getString(R.string.sms_mms_unsupported_body))
       .setPriority(NotificationCompat.PRIORITY_DEFAULT)
       .setAutoCancel(true)
       .setContentIntent(openPending)
@@ -321,8 +326,9 @@ class SmsNotificationManager @Inject constructor(
   suspend fun showFlashSms(address: String, body: String) {
     ensureChannel()
     val nm = manager ?: return
+    val loc = resCtx()
     val contact = if (!SmsSenderClassifier.isReadOnlySender(address)) {
-      contactsRepository.findContactByPhone(address)
+      contactsRepository.findContactByPhoneWithFallback(address)
     } else {
       null
     }
@@ -339,7 +345,7 @@ class SmsNotificationManager @Inject constructor(
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_SMS)
       .setSmallIcon(R.drawable.ic_notif_sms)
-      .setContentTitle(context.getString(R.string.sms_flash_title, senderLabel))
+      .setContentTitle(loc.getString(R.string.sms_flash_title, senderLabel))
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)

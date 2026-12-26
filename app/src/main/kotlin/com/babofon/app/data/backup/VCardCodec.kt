@@ -8,6 +8,7 @@ import com.babofon.app.feature.contacts.model.PhoneEntry
 import com.babofon.app.feature.contacts.model.PhoneLabel
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
+import java.util.Locale
 
 object VCardCodec {
   private const val MAX_UNFOLDED_LINE_CHARS = 32_768
@@ -95,9 +96,9 @@ object VCardCodec {
       if (trimmed.equals("END:VCARD", ignoreCase = true)) {
         if (inCard) {
           if (firstName.isBlank() && lastName.isBlank() && fn.isNotBlank()) {
-            val parts = fn.split(' ', limit = 2)
-            firstName = parts.getOrNull(0).orEmpty()
-            lastName = parts.getOrNull(1).orEmpty()
+            val parts = fn.trim().split(' ', limit = 2)
+            firstName = parts.getOrNull(0)?.trim().orEmpty()
+            lastName = parts.getOrNull(1)?.trim().orEmpty()
           }
           val draft = ContactDraft(
             firstName = firstName,
@@ -121,9 +122,9 @@ object VCardCodec {
       }
       if (!inCard) return true
 
-      val colonIndex = line.indexOf(':')
+      val colonIndex = findHeaderValueSeparator(line)
       if (colonIndex <= 0) return true
-      val header = line.substring(0, colonIndex).uppercase()
+      val header = line.substring(0, colonIndex).uppercase(Locale.ROOT)
       val rawValue = line.substring(colonIndex + 1)
       val isQuotedPrintable = header.contains("QUOTED-PRINTABLE")
       val charsetName = extractCharset(header)
@@ -132,11 +133,13 @@ object VCardCodec {
       fun decodeScalar(raw: String): String =
         if (isQuotedPrintable) decodeQuotedPrintable(raw, charsetName) else unescape(raw)
 
+      fun splitStructured(raw: String): List<String> =
+        splitUnescapedSemicolons(raw).map { part -> decodeScalar(part) }
+
       when (propName) {
         "FN" -> if (fn.isBlank()) fn = decodeScalar(rawValue).trim()
         "N" -> {
-          val decodedRaw = if (isQuotedPrintable) decodeQuotedPrintable(rawValue, charsetName) else rawValue
-          val parts = if (isQuotedPrintable) decodedRaw.split(';') else splitUnescapedSemicolons(decodedRaw).map(::unescape)
+          val parts = splitStructured(rawValue)
           val nLast = parts.getOrNull(0)?.trim().orEmpty()
           val nFirst = parts.getOrNull(1)?.trim().orEmpty()
           if (nFirst.isNotBlank() || nLast.isNotBlank()) {
@@ -170,8 +173,7 @@ object VCardCodec {
           }
         }
         "ADR" -> {
-          val decodedRaw = if (isQuotedPrintable) decodeQuotedPrintable(rawValue, charsetName) else rawValue
-          val parts = if (isQuotedPrintable) decodedRaw.split(';') else splitUnescapedSemicolons(decodedRaw).map(::unescape)
+          val parts = splitStructured(rawValue)
           val cleaned = parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
           if (cleaned.isNotBlank() && address.isBlank()) address = cleaned
         }
@@ -185,10 +187,24 @@ object VCardCodec {
     return result
   }
 
+  /** Finds the first ':' separating property header from value, ignoring colons inside quoted parameter values. */
+  private fun findHeaderValueSeparator(line: String): Int {
+    var inQuotes = false
+    for (i in line.indices) {
+      val ch = line[i]
+      if (ch == '"') {
+        inQuotes = !inQuotes
+      } else if (ch == ':' && !inQuotes) {
+        return i
+      }
+    }
+    return -1
+  }
+
   private fun isQuotedPrintableLine(line: String): Boolean {
-    val colonIdx = line.indexOf(':')
+    val colonIdx = findHeaderValueSeparator(line)
     if (colonIdx <= 0) return false
-    return line.substring(0, colonIdx).uppercase().contains("QUOTED-PRINTABLE")
+    return line.substring(0, colonIdx).uppercase(Locale.ROOT).contains("QUOTED-PRINTABLE")
   }
 
   private fun forEachUnfoldedLine(raw: String, onLine: (String) -> Boolean) {

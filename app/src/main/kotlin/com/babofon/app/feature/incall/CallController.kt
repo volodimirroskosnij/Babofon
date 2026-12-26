@@ -19,6 +19,7 @@ import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import androidx.core.app.ServiceCompat
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.core.common.DiagnosticsReportBuilder
 import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.di.ApplicationScope
@@ -74,6 +75,7 @@ class CallController @Inject constructor(
   private val lastResolvedHandleByCallId = HashMap<Int, String>()
   private val ignoredCallIds = HashSet<Int>()
   private val pendingSilentCheckCallIds = HashSet<Int>()
+  private val silentCheckStartedCallIds = HashSet<Int>()
   private val callAddedAtMillis = HashMap<Int, Long>()
 
   @Volatile
@@ -140,12 +142,15 @@ class CallController @Inject constructor(
         lastResolvedHandleByCallId.clear()
         ignoredCallIds.clear()
         pendingSilentCheckCallIds.clear()
+        silentCheckStartedCallIds.clear()
         callAddedAtMillis.clear()
         callFlashSuppressor.stopSuppressing()
         if (hadIgnored && ignoredCallTracker.markAllActiveEnded()) {
           scheduleIgnoredCallLogCleanup()
         }
-        _uiState.value = InCallUiState()
+        _uiState.update { prev ->
+          prev.copy(calls = emptyList(), audio = CallAudioUi())
+        }
         notificationManager.cancelIncomingNotification()
         notificationManager.cancelOngoingNotification()
         runCatching { ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE) }
@@ -179,6 +184,9 @@ class CallController @Inject constructor(
               scheduleIgnoredCallLogCleanup()
             }
           }
+          if (isRingingState(state) && maybeStartSilentCheck(callId, call)) {
+            return
+          }
           if (wasPendingSilentCheck) {
             resolveCallerInfo(callId, call)
           }
@@ -189,7 +197,9 @@ class CallController @Inject constructor(
         }
 
         override fun onDetailsChanged(call: Call, details: Call.Details) {
-          resolveCallerInfo(callId, call)
+          if (!pendingSilentCheckCallIds.contains(callId)) {
+            resolveCallerInfo(callId, call)
+          }
           publishState()
         }
 
@@ -209,109 +219,7 @@ class CallController @Inject constructor(
       call.registerCallback(callback)
 
       val state = callStateOf(call)
-      val isRinging = isRingingState(state)
-      val isEmergencyCallback = call.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true
-      val needsSilentCheck = call.parent == null &&
-        isRinging &&
-        !isEmergencyCallback &&
-        (!silentPrefLoaded || silentUnknownCallersEnabled)
-      if (needsSilentCheck) {
-        val rawNumber = call.details?.handle?.schemeSpecificPart?.trim().orEmpty()
-        val isAnonymous = call.details?.handlePresentation != TelecomManager.PRESENTATION_ALLOWED || rawNumber.isBlank()
-        val callStartedAt = callAddedAtMillis[callId]
-          ?: call.details?.creationTimeMillis?.takeIf { it > 0L }
-          ?: System.currentTimeMillis()
-        if (silentPrefLoaded && silentUnknownCallersEnabled && isAnonymous) {
-          ignoreCallSilently(callId, call, dismissUi = false)
-          return@runOnMain
-        }
-        pendingSilentCheckCallIds.add(callId)
-        publishState()
-        scope.launch(ioDispatcher) {
-          val silentEnabledNow = if (silentPrefLoaded) {
-            silentUnknownCallersEnabled
-          } else {
-            withTimeoutOrNull(800L) {
-              appPreferences.settingsFlow.first()
-            }?.also { settings ->
-              silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled
-              cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled
-              silentPrefLoaded = true
-            }?.silentUnknownCallersEnabled ?: silentUnknownCallersEnabled
-          }
-          val (isKnown, match) = if (!silentEnabledNow) {
-            true to null
-          } else if (isAnonymous) {
-            false to null
-          } else {
-            withTimeoutOrNull(1_500L) {
-              contactsRepository.checkIncomingCallerKnown(rawNumber)
-            } ?: (true to null)
-          }
-          val highResPhoto = match?.let {
-            contactsRepository.getContactHighResPhotoUri(it.contactId) ?: it.photoUri
-          }
-          withContext(mainDispatcher) {
-            val stillPending = pendingSilentCheckCallIds.remove(callId)
-            val currentCall = activeCalls[callId]
-            if (currentCall == null) {
-              // Call disconnected/removed while contact lookup was in flight: still suppress missed alert if unknown.
-              if (silentEnabledNow && !isKnown) {
-                val now = System.currentTimeMillis()
-                ignoredCallTracker.markIgnored(
-                  callId = callId,
-                  rawNumber = rawNumber,
-                  isAnonymous = isAnonymous,
-                  callStartedAtMillis = callStartedAt,
-                  nowMillis = now,
-                )
-                ignoredCallTracker.markEnded(callId, nowMillis = now)
-                scheduleIgnoredCallLogCleanup()
-              }
-              return@withContext
-            }
-            if (!stillPending) return@withContext
-            val currentState = callStateOf(currentCall)
-            val currentRinging = isRingingState(currentState)
-            val currentTerminal = currentState == Call.STATE_DISCONNECTED || currentState == Call.STATE_DISCONNECTING
-            if (
-              InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
-                silentUnknownEnabled = silentEnabledNow,
-                isRinging = currentRinging,
-                isEmergencyCallback = currentCall.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true,
-                isSavedContact = isKnown,
-              )
-            ) {
-              ignoreCallSilently(callId, currentCall, dismissUi = false)
-            } else if (silentEnabledNow && !isKnown && currentTerminal) {
-              val now = System.currentTimeMillis()
-              ignoredCallIds.add(callId)
-              ignoredCallTracker.markIgnored(
-                callId = callId,
-                rawNumber = rawNumber,
-                isAnonymous = isAnonymous,
-                callStartedAtMillis = callStartedAt,
-                nowMillis = now,
-              )
-              if (currentState == Call.STATE_DISCONNECTED) {
-                ignoredCallTracker.markEnded(callId, nowMillis = now)
-                scheduleIgnoredCallLogCleanup()
-              }
-              publishState()
-            } else {
-              if (match != null) {
-                lastResolvedHandleByCallId[callId] = rawNumber
-                contactOverrides[callId] = match.displayName to highResPhoto
-              } else {
-                resolveCallerInfo(callId, currentCall)
-              }
-              publishState()
-              if (currentCall.parent == null && !currentTerminal && _uiState.value.calls.isNotEmpty()) {
-                launchInCallActivity(showDialpad = false)
-              }
-            }
-          }
-        }
+      if (isRingingState(state) && maybeStartSilentCheck(callId, call)) {
         return@runOnMain
       }
 
@@ -322,6 +230,136 @@ class CallController @Inject constructor(
         launchInCallActivity(showDialpad = false)
       }
     }
+  }
+
+  private fun maybeStartSilentCheck(callId: Int, call: Call): Boolean {
+    val state = callStateOf(call)
+    val isEmergencyCallback = call.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true
+    val needsSilentCheck = call.parent == null &&
+      isRingingState(state) &&
+      !isEmergencyCallback &&
+      !ignoredCallIds.contains(callId) &&
+      (!silentPrefLoaded || silentUnknownCallersEnabled) &&
+      silentCheckStartedCallIds.add(callId)
+    if (!needsSilentCheck) return false
+
+    val initialRawNumber = call.details?.handle?.schemeSpecificPart?.trim().orEmpty()
+    val initialIsAnonymous =
+      call.details?.handlePresentation != TelecomManager.PRESENTATION_ALLOWED || initialRawNumber.isBlank()
+    val callStartedAt = callAddedAtMillis[callId]
+      ?: call.details?.creationTimeMillis?.takeIf { it > 0L }
+      ?: System.currentTimeMillis()
+    if (silentPrefLoaded && silentUnknownCallersEnabled && initialIsAnonymous) {
+      ignoreCallSilently(callId, call, dismissUi = false)
+      return true
+    }
+
+    pendingSilentCheckCallIds.add(callId)
+    publishState()
+    scope.launch(ioDispatcher) {
+      val silentEnabledNow = if (silentPrefLoaded) {
+        silentUnknownCallersEnabled
+      } else {
+        withTimeoutOrNull(800L) {
+          appPreferences.settingsFlow.first()
+        }?.also { settings ->
+          silentUnknownCallersEnabled = settings.silentUnknownCallersEnabled
+          cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled
+          silentPrefLoaded = true
+        }?.silentUnknownCallersEnabled ?: silentUnknownCallersEnabled
+      }
+      // Re-read call details in case handle arrived right after STATE_NEW -> STATE_RINGING.
+      val freshDetails = call.details
+      val rawNumber = freshDetails?.handle?.schemeSpecificPart?.trim().orEmpty().ifBlank { initialRawNumber }
+      val isAnonymous = if (freshDetails != null) {
+        freshDetails.handlePresentation != TelecomManager.PRESENTATION_ALLOWED || rawNumber.isBlank()
+      } else {
+        initialIsAnonymous
+      }
+
+      val (isKnown, match) = if (!silentEnabledNow) {
+        true to null
+      } else if (isAnonymous) {
+        false to null
+      } else {
+        withTimeoutOrNull(1_500L) {
+          contactsRepository.checkIncomingCallerKnown(rawNumber)
+        } ?: (true to null)
+      }
+      withContext(mainDispatcher) {
+        val stillPending = pendingSilentCheckCallIds.remove(callId)
+        val currentCall = activeCalls[callId]
+        if (currentCall == null) {
+          // Call disconnected/removed while contact lookup was in flight: still suppress missed alert if unknown.
+          if (silentEnabledNow && !isKnown) {
+            val now = System.currentTimeMillis()
+            ignoredCallTracker.markIgnored(
+              callId = callId,
+              rawNumber = rawNumber,
+              isAnonymous = isAnonymous,
+              callStartedAtMillis = callStartedAt,
+              nowMillis = now,
+            )
+            ignoredCallTracker.markEnded(callId, nowMillis = now)
+            scheduleIgnoredCallLogCleanup()
+          }
+          return@withContext
+        }
+        if (!stillPending) return@withContext
+        val currentState = callStateOf(currentCall)
+        val currentRinging = isRingingState(currentState)
+        val currentTerminal = currentState == Call.STATE_DISCONNECTED || currentState == Call.STATE_DISCONNECTING
+        if (
+          InCallVisibilityPolicy.shouldAutoSilenceUnknownCaller(
+            silentUnknownEnabled = silentEnabledNow,
+            isRinging = currentRinging,
+            isEmergencyCallback = currentCall.details?.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) == true,
+            isSavedContact = isKnown,
+          )
+        ) {
+          ignoreCallSilently(callId, currentCall, dismissUi = false)
+        } else if (silentEnabledNow && !isKnown && currentTerminal) {
+          val now = System.currentTimeMillis()
+          ignoredCallIds.add(callId)
+          ignoredCallTracker.markIgnored(
+            callId = callId,
+            rawNumber = rawNumber,
+            isAnonymous = isAnonymous,
+            callStartedAtMillis = callStartedAt,
+            nowMillis = now,
+          )
+          if (currentState == Call.STATE_DISCONNECTED) {
+            ignoredCallTracker.markEnded(callId, nowMillis = now)
+            scheduleIgnoredCallLogCleanup()
+          }
+          publishState()
+        } else {
+          if (match != null) {
+            lastResolvedHandleByCallId[callId] = rawNumber
+            contactOverrides[callId] = match.displayName to match.photoUri
+            // Upgrade thumbnail to high-res asynchronously without blocking incoming UI launch.
+            scope.launch(ioDispatcher) {
+              val highResPhoto = contactsRepository.getContactHighResPhotoUri(match.contactId)
+              if (highResPhoto != null && highResPhoto != match.photoUri) {
+                withContext(mainDispatcher) {
+                  if (activeCalls.containsKey(callId) && lastResolvedHandleByCallId[callId] == rawNumber) {
+                    contactOverrides[callId] = match.displayName to highResPhoto
+                    publishState()
+                  }
+                }
+              }
+            }
+          } else {
+            resolveCallerInfo(callId, currentCall)
+          }
+          publishState()
+          if (currentCall.parent == null && !currentTerminal && _uiState.value.calls.isNotEmpty()) {
+            launchInCallActivity(showDialpad = false)
+          }
+        }
+      }
+    }
+    return true
   }
 
   fun onCallRemoved(call: Call) {
@@ -335,10 +373,11 @@ class CallController @Inject constructor(
     if (audioState == null) return
     val btDevices = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       runCatching {
+        val resCtx = AppLocaleManager.localizedContext(context)
         audioState.supportedBluetoothDevices.map { device ->
           val safeName = runCatching { device.name }.getOrNull().orEmpty()
           BluetoothDeviceUi(
-            name = safeName.ifBlank { context.getString(R.string.call_action_bluetooth) },
+            name = safeName.ifBlank { resCtx.getString(R.string.call_action_bluetooth) },
             address = device.address.orEmpty(),
             device = device,
           )
@@ -620,6 +659,7 @@ class CallController @Inject constructor(
     contactOverrides.remove(callId)
     lastResolvedHandleByCallId.remove(callId)
     pendingSilentCheckCallIds.remove(callId)
+    silentCheckStartedCallIds.remove(callId)
     callAddedAtMillis.remove(callId)
     val wasIgnored = ignoredCallIds.remove(callId)
     if (wasIgnored) {
@@ -818,11 +858,12 @@ class CallController @Inject constructor(
     val details = call.details
     val rawNumber = details.handle?.schemeSpecificPart.orEmpty()
     val presentation = details.handlePresentation
+    val resCtx = AppLocaleManager.localizedContext(context)
     val formattedNumber = when (presentation) {
-      TelecomManager.PRESENTATION_RESTRICTED -> context.getString(R.string.call_private_number)
-      TelecomManager.PRESENTATION_UNKNOWN -> context.getString(R.string.call_unknown_number)
-      TelecomManager.PRESENTATION_PAYPHONE -> context.getString(R.string.call_payphone_number)
-      else -> normalizer.formatForDisplay(rawNumber).ifBlank { context.getString(R.string.call_unknown_number) }
+      TelecomManager.PRESENTATION_RESTRICTED -> resCtx.getString(R.string.call_private_number)
+      TelecomManager.PRESENTATION_UNKNOWN -> resCtx.getString(R.string.call_unknown_number)
+      TelecomManager.PRESENTATION_PAYPHONE -> resCtx.getString(R.string.call_payphone_number)
+      else -> normalizer.formatForDisplay(rawNumber).ifBlank { resCtx.getString(R.string.call_unknown_number) }
     }
 
     val resolved = contactOverrides[callId]

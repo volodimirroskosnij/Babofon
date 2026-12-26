@@ -134,15 +134,25 @@ object GitHubUpdateCodec {
       .ifEmpty { listOf(0) }
   }
 
+  private val SHA256_TOKEN_REGEX = Regex("(?<![A-Fa-f0-9])[A-Fa-f0-9]{64}(?![A-Fa-f0-9])")
+
   fun extractSha256Token(rawText: String, targetFileName: String? = null): String? {
     val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-    val matchingLine = if (!targetFileName.isNullOrBlank()) {
-      lines.firstOrNull { it.contains(targetFileName, ignoreCase = true) } ?: lines.firstOrNull()
+    if (lines.isEmpty()) return null
+    val targetClean = targetFileName?.trim()?.substringAfterLast('/')?.ifEmpty { null }
+    val matchingLine = if (targetClean != null) {
+      lines.firstOrNull { line ->
+        val tokens = line.split(Regex("\\s+")).drop(1)
+        tokens.any { token ->
+          val normalized = token.removePrefix("*").substringAfterLast('/')
+          normalized.equals(targetClean, ignoreCase = true)
+        }
+      } ?: if (lines.size == 1) lines.first() else null
     } else {
-      lines.firstOrNull()
+      if (lines.size == 1) lines.first() else lines.firstOrNull()
     } ?: return null
-    val hex = Regex("[A-Fa-f0-9]{64}").find(matchingLine)?.value ?: return null
-    return hex.lowercase()
+    val hex = SHA256_TOKEN_REGEX.find(matchingLine)?.value ?: return null
+    return hex.lowercase(Locale.ROOT)
   }
 
   fun summarizeChangelog(raw: String, maxLines: Int = 15, maxChars: Int = 1_200): String {

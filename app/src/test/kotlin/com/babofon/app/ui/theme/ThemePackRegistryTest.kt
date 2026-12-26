@@ -56,6 +56,60 @@ class ThemePackRegistryTest {
   }
 
   @Test
+  fun parseRemoteManifest_appliesFallbackTitlesDescriptionsAndForceDarkDefaults() {
+    val json = """
+      {
+        "themes": [
+          "bad-entry",
+          { "id": "" },
+          { "id": "new_year" },
+          { "id": "autumn_gold", "titleEn": "Autumn Gold", "descriptionEn": "Warm tones" }
+        ]
+      }
+    """.trimIndent()
+    val packs = ThemePackRegistry.parseRemotePacks(json)
+    assertEquals(2, packs.size)
+    // new_year defaults forceDark = true, titleEn/Uk fallback to id
+    assertEquals("new_year", packs[0].titleEn)
+    assertEquals("new_year", packs[0].titleUk)
+    assertTrue(packs[0].forceDark)
+    // other packs default forceDark = false, titleUk/descUk fallback to En
+    assertEquals("Autumn Gold", packs[1].titleUk)
+    assertEquals("Warm tones", packs[1].descriptionUk)
+    assertFalse(packs[1].forceDark)
+  }
+
+  @Test
+  fun resolve_rejectsNegativeAndMalformedHexStringsFallingBackSafely() {
+    // Regression test for Bug F5: "-12345" (length 6) and "-1234567" (length 8) must be rejected.
+    val remote = ThemePackRegistry.parseRemotePacks(
+      """
+      {
+        "themes": [
+          {
+            "id": "bad_hex_pack",
+            "primaryLight": "-12345",
+            "primaryDark": "-1234567",
+            "secondaryLight": "#GGGGGG",
+            "backgroundDark": "80112233",
+            "frostGlowLight": "#40AABBCC",
+            "snowColorDark": "DDEEFF"
+          }
+        ]
+      }
+      """.trimIndent(),
+    )
+    val resolved = ThemePackRegistry.resolve("bad_hex_pack", remote, lightColorScheme(), darkColorScheme())
+    assertEquals(NewYearLightColorScheme.primary, resolved.lightScheme.primary)
+    assertEquals(NewYearDarkColorScheme.primary, resolved.darkScheme.primary)
+    assertEquals(NewYearLightColorScheme.secondary, resolved.lightScheme.secondary)
+    // Valid 8-digit ARGB & 6-digit bare hex still parse accurately
+    assertEquals(Color(0x80112233L), resolved.darkScheme.background)
+    assertEquals(Color(0x40AABBCCL), resolved.frostGlowLight)
+    assertEquals(Color(0xFFDDEEFFL), resolved.snowColorDark)
+  }
+
+  @Test
   fun resolve_selectsBuiltinDefaultRemotePackOrFallbackGracefully() {
     val defLight = lightColorScheme()
     val defDark = darkColorScheme()
@@ -66,6 +120,7 @@ class ThemePackRegistryTest {
     val defResolved = ThemePackRegistry.resolve(BuiltinThemeIds.DEFAULT, remote, defLight, defDark)
     assertFalse(defResolved.usesNewYearLogo)
     assertFalse(defResolved.isFestive)
+    assertEquals(Color.Transparent, defResolved.frostGlowDark)
 
     val nyResolved = ThemePackRegistry.resolve("new_year", remote, defLight, defDark)
     assertEquals("new_year", nyResolved.id)
@@ -90,6 +145,7 @@ class ThemePackRegistryTest {
     assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = false, "new_year", remote))
 
     assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = true, "frost_emerald", remote))
+    assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.DARK, systemIsDark = false, "frost_emerald", remote))
     assertFalse(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemIsDark = true, BuiltinThemeIds.DEFAULT, remote))
     assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.DARK, systemIsDark = false, BuiltinThemeIds.DEFAULT, remote))
     assertTrue(ThemePackRegistry.resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemIsDark = true, BuiltinThemeIds.DEFAULT, remote))

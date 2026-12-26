@@ -80,12 +80,16 @@ object ContactPhotoLoader {
     if (uri.isNullOrBlank()) return
     cache.remove(uri)
     highResCache.remove(uri)
+    inFlight.remove(uri)
+    inFlightHighRes.remove(uri)
     _cacheVersion.update { it + 1 }
   }
 
   fun clear() {
     cache.evictAll()
     highResCache.evictAll()
+    inFlight.clear()
+    inFlightHighRes.clear()
     _cacheVersion.update { it + 1 }
   }
 
@@ -132,14 +136,15 @@ object ContactPhotoLoader {
       }
     }
     val raced = targetInFlight.putIfAbsent(uriString, job)
-    val targetJob = raced ?: job
-    targetJob.invokeOnCompletion {
-      targetInFlight.remove(uriString, targetJob)
+    if (raced != null) {
+      job.cancel()
+      return raced.await()
     }
-    if (raced == null) {
-      job.start()
+    job.invokeOnCompletion {
+      targetInFlight.remove(uriString, job)
     }
-    return targetJob.await()
+    job.start()
+    return job.await()
   }
 }
 

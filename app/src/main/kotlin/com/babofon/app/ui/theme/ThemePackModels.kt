@@ -354,6 +354,7 @@ object ThemePackRegistry {
   private fun parseOptionalHexColor(hex: String): Color? {
     val clean = hex.trim().removePrefix("#")
     if (clean.length != 6 && clean.length != 8) return null
+    if (!clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
     val parsed = clean.toLongOrNull(16) ?: return null
     return when (clean.length) {
       6 -> Color(0xFF000000L or parsed)

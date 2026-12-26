@@ -35,7 +35,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
       val grouped = messages.groupBy { it.originatingAddress.orEmpty().trim() }
       grouped.forEach { (address, parts) ->
         if (address.isEmpty()) return@forEach
-        if (blocklistRepository.isBlocked(address)) return@forEach
+        if (blocklistRepository.isBlockedAsync(address)) return@forEach
 
         val fullBody = parts.joinToString(separator = "") { it.messageBody.orEmpty() }
         if (parts.firstOrNull()?.messageClass == SmsMessage.MessageClass.CLASS_0) {

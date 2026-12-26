@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -285,11 +286,6 @@ fun ContactPhotoCropDialog(
               color = Color.White.copy(alpha = 0.8f),
               modifier = Modifier.padding(24.dp),
             )
-            saveFailed -> Text(
-              text = stringResource(R.string.contact_save_error),
-              color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.padding(24.dp),
-            )
             else -> {
               val stageW = constraints.maxWidth.toFloat()
               val stageH = constraints.maxHeight.toFloat()
@@ -320,6 +316,7 @@ fun ContactPhotoCropDialog(
                   .pointerInput(bitmap.width, bitmap.height, cropSizePx, stageW, stageH) {
                     val stageCenter = Offset(stageW / 2f, stageH / 2f)
                     detectTransformGestures { centroid, pan, zoom, _ ->
+                      if (saveFailed) saveFailed = false
                       val oldScale = minScale * userZoom
                       val nextZoom = (userZoom * zoom).coerceIn(1f, PhotoCropMath.MAX_ZOOM)
                       val nextScale = minScale * nextZoom
@@ -409,6 +406,23 @@ fun ContactPhotoCropDialog(
                     size = Size(cropSizePx, cropSizePx),
                     style = Stroke(width = 2.dp.toPx()),
                   )
+                }
+
+                if (saveFailed) {
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                      .align(Alignment.TopCenter)
+                      .padding(horizontal = 20.dp, vertical = 12.dp),
+                  ) {
+                    Text(
+                      text = stringResource(R.string.contact_save_error),
+                      style = MaterialTheme.typography.bodySmall,
+                      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                  }
                 }
               }
             }

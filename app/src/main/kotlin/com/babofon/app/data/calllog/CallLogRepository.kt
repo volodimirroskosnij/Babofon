@@ -16,6 +16,7 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.core.common.BatchTimestampFormatter
 import com.babofon.app.core.common.escapeSqlLike
 import com.babofon.app.core.common.queryPagedCompat
@@ -189,15 +190,16 @@ class CallLogRepository @Inject constructor(
       .map { it.number }
     val contactsByRaw = contactsRepository.findContactsForRawNumbers(allowedNumbers)
     val allowSystemCachedName = !contactsRepository.isAccountFilterActive()
+    val resCtx = AppLocaleManager.localizedContext(context)
 
     visibleRows.map { rec ->
       val isAllowed = rec.presentation == CallLog.Calls.PRESENTATION_ALLOWED && rec.number.isNotBlank()
       val formattedNumber = when (rec.presentation) {
-        CallLog.Calls.PRESENTATION_RESTRICTED -> context.getString(R.string.call_private_number)
-        CallLog.Calls.PRESENTATION_UNKNOWN -> context.getString(R.string.call_unknown_number)
-        CallLog.Calls.PRESENTATION_PAYPHONE -> context.getString(R.string.call_payphone_number)
+        CallLog.Calls.PRESENTATION_RESTRICTED -> resCtx.getString(R.string.call_private_number)
+        CallLog.Calls.PRESENTATION_UNKNOWN -> resCtx.getString(R.string.call_unknown_number)
+        CallLog.Calls.PRESENTATION_PAYPHONE -> resCtx.getString(R.string.call_payphone_number)
         else -> normalizer.formatForDisplay(rec.number, region).ifBlank {
-          context.getString(R.string.call_unknown_number)
+          resCtx.getString(R.string.call_unknown_number)
         }
       }
       val displayName = if (isAllowed) {
@@ -373,6 +375,7 @@ private class CallLogPagingSource(
       val maxRowsToScan = params.key?.maxRowsToScan
 
       try {
+        val allowSystemCachedName = !contactsRepository.isAccountFilterActive()
         val contactMatchedNumbers = buildList {
           if (query.any { it.isLetter() }) {
             addAll(contactsRepository.findNumbersMatchingName(query))
@@ -382,7 +385,12 @@ private class CallLogPagingSource(
             addAll(contactsRepository.findNumbersMatchingDigits(digitsOnly))
           }
         }.distinct()
-        val (selection, selectionArgs) = buildSelection(filter, query, contactMatchedNumbers)
+        val (selection, selectionArgs) = buildSelection(
+          filter = filter,
+          query = query,
+          contactMatchedNumbers = contactMatchedNumbers,
+          allowSystemCachedName = allowSystemCachedName,
+        )
         val projection = arrayOf(
           CallLog.Calls._ID,
           CallLog.Calls.NUMBER,
@@ -467,7 +475,7 @@ private class CallLogPagingSource(
           }
 
           val contactsByRaw = contactsRepository.findContactsForRawNumbers(nonBlockedAllowed.map { it.number })
-          val allowSystemCachedName = !contactsRepository.isAccountFilterActive()
+          val resCtx = AppLocaleManager.localizedContext(context)
           for (rec in visibleRecords) {
             val presentation = rec.presentation
             val isAllowed = presentation == CallLog.Calls.PRESENTATION_ALLOWED && rec.number.isNotBlank()
@@ -477,11 +485,11 @@ private class CallLogPagingSource(
             val contactMatch = if (isAllowed) contactsByRaw[rec.number] else null
 
             val formattedNumber = when (presentation) {
-              CallLog.Calls.PRESENTATION_RESTRICTED -> context.getString(R.string.call_private_number)
-              CallLog.Calls.PRESENTATION_UNKNOWN -> context.getString(R.string.call_unknown_number)
-              CallLog.Calls.PRESENTATION_PAYPHONE -> context.getString(R.string.call_payphone_number)
-              else -> analyzed?.formatted?.ifBlank { context.getString(R.string.call_unknown_number) }
-                ?: context.getString(R.string.call_unknown_number)
+              CallLog.Calls.PRESENTATION_RESTRICTED -> resCtx.getString(R.string.call_private_number)
+              CallLog.Calls.PRESENTATION_UNKNOWN -> resCtx.getString(R.string.call_unknown_number)
+              CallLog.Calls.PRESENTATION_PAYPHONE -> resCtx.getString(R.string.call_payphone_number)
+              else -> analyzed?.formatted?.ifBlank { resCtx.getString(R.string.call_unknown_number) }
+                ?: resCtx.getString(R.string.call_unknown_number)
             }
 
             val displayName = if (isAllowed) {
@@ -557,6 +565,7 @@ private class CallLogPagingSource(
     filter: CallLogFilter,
     query: String,
     contactMatchedNumbers: List<String>,
+    allowSystemCachedName: Boolean,
   ): Pair<String?, Array<String>?> {
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
@@ -584,11 +593,13 @@ private class CallLogPagingSource(
       val digitsOnly = cleanQuery.filter { it.isDigit() }
       val matchOrParts = mutableListOf(
         "${CallLog.Calls.NUMBER} LIKE ? ESCAPE '\\'",
-        "COALESCE(${CallLog.Calls.CACHED_NAME}, '') LIKE ? ESCAPE '\\'",
       )
       args += CallLog.Calls.PRESENTATION_ALLOWED.toString()
       args += likeQuery
-      args += likeQuery
+      if (allowSystemCachedName) {
+        matchOrParts += "COALESCE(${CallLog.Calls.CACHED_NAME}, '') LIKE ? ESCAPE '\\'"
+        args += likeQuery
+      }
 
       if (digitsOnly.isNotEmpty()) {
         matchOrParts += "${CallLog.Calls.NUMBER} LIKE ? ESCAPE '\\'"

@@ -33,7 +33,7 @@ data class DiagnosticsSnapshot(
   val cameraFlashBlockEnabled: Boolean,
   val enlargedContactPhoto: Boolean,
   val themePackId: String,
-  val contactAccountFilterCount: Int = 0,
+  val contactAccountFilterLabel: String = "NONE",
   val answerLeftOfDecline: Boolean,
   val ignoreButtonVisible: Boolean,
   val showIncomingLabels: Boolean,
@@ -70,10 +70,10 @@ object DiagnosticsReportBuilder {
     return when {
       "timeout" in lower || "timed out" in lower -> "TIMEOUT"
       "unknownhost" in lower || "unable to resolve" in lower || "no address" in lower -> "DNS_OR_OFFLINE"
-      "ssl" in lower || "handshake" in lower || "cert" in lower -> "TLS_ERROR"
-      "connect" in lower || "network" in lower || "socket" in lower || "reset" in lower -> "NETWORK_ERROR"
       "sha-256" in lower || "checksum" in lower -> "CHECKSUM_MISMATCH"
       "signature" in lower || "certificate mismatch" in lower -> "SIGNATURE_MISMATCH"
+      "ssl" in lower || "handshake" in lower || "cert" in lower -> "TLS_ERROR"
+      "connect" in lower || "network" in lower || "socket" in lower || "reset" in lower -> "NETWORK_ERROR"
       "size limit" in lower -> "SIZE_LIMIT"
       "invalid" in lower || "format" in lower || "metadata" in lower -> "INVALID_METADATA"
       else -> "OPERATION_FAILED"
@@ -133,7 +133,7 @@ object DiagnosticsReportBuilder {
       cameraFlashBlockEnabled = settings.cameraFlashBlockEnabled,
       enlargedContactPhoto = settings.enlargedContactPhoto,
       themePackId = settings.themePackId,
-      contactAccountFilterCount = settings.contactAccountFilterKeys.size,
+      contactAccountFilterLabel = settings.contactAccountFilter.diagnosticsLabel(),
       answerLeftOfDecline = incomingLayout.isAnswerLeftOfDecline(),
       ignoreButtonVisible = incomingLayout.ignore.visible,
       showIncomingLabels = incomingLayout.showLabels,
@@ -159,11 +159,10 @@ object DiagnosticsReportBuilder {
         "notif=${yn(s.hasNotificationPermission)}, camera=${yn(s.hasCameraPermission)}",
     )
     appendLine("System PowerButtonBehavior: $powerLabel, BatteryUnrestricted=${yn(s.batteryUnrestricted)}")
-    val accountFilterLabel = if (s.contactAccountFilterCount == 0) "ALL" else "CUSTOM(${s.contactAccountFilterCount})"
     appendLine(
       "Settings: silentUnknown=${yn(s.silentUnknownCallersEnabled)}, " +
         "cameraFlashBlock=${yn(s.cameraFlashBlockEnabled)}, enlargedPhoto=${yn(s.enlargedContactPhoto)}, " +
-        "theme=${s.themePackId}, accounts=$accountFilterLabel",
+        "theme=${s.themePackId}, accounts=${s.contactAccountFilterLabel}",
     )
     appendLine(
       "IncomingUI: order=${if (s.answerLeftOfDecline) "ANSWER_LEFT" else "DECLINE_LEFT"}, " +

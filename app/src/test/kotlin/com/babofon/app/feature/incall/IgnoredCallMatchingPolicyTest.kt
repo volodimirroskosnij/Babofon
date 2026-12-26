@@ -11,7 +11,7 @@ class IgnoredCallMatchingPolicyTest {
     a.startsWith("+") && b.startsWith("+") && a != b
 
   @Test
-  fun matchesCallLogRow_matchesRingStartBeforeIgnoreAndRejectsSubsequentNewCall() {
+  fun matchesCallLogRow_matchesRingStartBeforeIgnoreAndRespectsStartAndEndTolerances() {
     val ignored = IgnoredCallRecord(
       callId = 1,
       comparisonKey = "671234567",
@@ -22,28 +22,52 @@ class IgnoredCallMatchingPolicyTest {
       endedAtMillis = 130_000L,
     )
 
-    // CallLog DATE reflects ring start (100_000L), evaluated right after disconnect (131_000L)
+    // Exact start time and lower boundary (start - tolerance)
     assertTrue(
       IgnoredCallMatchingPolicy.matchesCallLogRow(
         records = listOf(ignored),
         comparisonKey = "671234567",
         e164 = "+380671234567",
         isAnonymous = false,
-        callDateMillis = 100_000L,
+        callDateMillis = 100_000L - IgnoredCallMatchingPolicy.START_TIME_TOLERANCE_MS,
         nowMillis = 131_000L,
         hasConflictingE164 = ::conflicts,
       ),
     )
 
-    // A later non-ignored call from the same caller starting 25s after the ignored call ended
+    // Strictly before lower tolerance must NOT match an older missed call
     assertFalse(
       IgnoredCallMatchingPolicy.matchesCallLogRow(
         records = listOf(ignored),
         comparisonKey = "671234567",
         e164 = "+380671234567",
         isAnonymous = false,
-        callDateMillis = 155_000L,
-        nowMillis = 160_000L,
+        callDateMillis = 100_000L - IgnoredCallMatchingPolicy.START_TIME_TOLERANCE_MS - 1L,
+        nowMillis = 131_000L,
+        hasConflictingE164 = ::conflicts,
+      ),
+    )
+
+    // Upper boundary (end + tolerance) matches, 1ms beyond does not
+    assertTrue(
+      IgnoredCallMatchingPolicy.matchesCallLogRow(
+        records = listOf(ignored),
+        comparisonKey = "671234567",
+        e164 = "+380671234567",
+        isAnonymous = false,
+        callDateMillis = 130_000L + IgnoredCallMatchingPolicy.END_TIME_TOLERANCE_MS,
+        nowMillis = 150_000L,
+        hasConflictingE164 = ::conflicts,
+      ),
+    )
+    assertFalse(
+      IgnoredCallMatchingPolicy.matchesCallLogRow(
+        records = listOf(ignored),
+        comparisonKey = "671234567",
+        e164 = "+380671234567",
+        isAnonymous = false,
+        callDateMillis = 130_000L + IgnoredCallMatchingPolicy.END_TIME_TOLERANCE_MS + 1L,
+        nowMillis = 150_000L,
         hasConflictingE164 = ::conflicts,
       ),
     )
@@ -63,7 +87,16 @@ class IgnoredCallMatchingPolicyTest {
   }
 
   @Test
-  fun matchesBroadcastNumber_supportsAnonymousAndExpiresAfterWindow() {
+  fun matchesBroadcastNumber_supportsAnonymousActiveExpiryAndMultipleRecords() {
+    val active = IgnoredCallRecord(
+      callId = 1,
+      comparisonKey = "501112233",
+      e164 = "+380501112233",
+      isAnonymous = false,
+      callStartedAtMillis = 50_000L,
+      ignoredAtMillis = 55_000L,
+      endedAtMillis = 0L,
+    )
     val anon = IgnoredCallRecord(
       callId = 2,
       comparisonKey = "",
@@ -74,9 +107,10 @@ class IgnoredCallMatchingPolicyTest {
       endedAtMillis = 70_000L,
     )
 
+    // Both active numbered and ended anonymous match within windows
     assertTrue(
       IgnoredCallMatchingPolicy.matchesBroadcastNumber(
-        records = listOf(anon),
+        records = listOf(active, anon),
         comparisonKey = "",
         e164 = "",
         isAnonymous = true,
@@ -84,7 +118,18 @@ class IgnoredCallMatchingPolicyTest {
         hasConflictingE164 = ::conflicts,
       ),
     )
+    assertTrue(
+      IgnoredCallMatchingPolicy.matchesBroadcastNumber(
+        records = listOf(active, anon),
+        comparisonKey = "501112233",
+        e164 = "",
+        isAnonymous = false,
+        nowMillis = 70_000L + 10_000L,
+        hasConflictingE164 = ::conflicts,
+      ),
+    )
 
+    // Numbered query never matches anonymous record alone
     assertFalse(
       IgnoredCallMatchingPolicy.matchesBroadcastNumber(
         records = listOf(anon),
@@ -96,7 +141,11 @@ class IgnoredCallMatchingPolicyTest {
       ),
     )
 
-    val expiredNow = 70_000L + IgnoredCallMatchingPolicy.SUPPRESSION_WINDOW_MS + 1L
-    assertEquals(0, IgnoredCallMatchingPolicy.pruneExpired(listOf(anon), expiredNow).size)
+    // Ended record expires after SUPPRESSION_WINDOW_MS; active record expires after MAX_ACTIVE_AGE_MS
+    val expiredEnded = 70_000L + IgnoredCallMatchingPolicy.SUPPRESSION_WINDOW_MS + 1L
+    assertEquals(listOf(active), IgnoredCallMatchingPolicy.pruneExpired(listOf(active, anon), expiredEnded))
+
+    val expiredActive = 55_000L + IgnoredCallMatchingPolicy.MAX_ACTIVE_AGE_MS + 1L
+    assertEquals(0, IgnoredCallMatchingPolicy.pruneExpired(listOf(active, anon), expiredActive).size)
   }
 }

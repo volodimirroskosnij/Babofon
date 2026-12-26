@@ -63,6 +63,38 @@ data class SmsThreadUiState(
   val selectedSimSlot: Int = 1,
 )
 
+object SmsThreadRouteMatcher {
+  /**
+   * Determines whether incoming route arguments point to the same SMS conversation already loaded,
+   * including when opened by address (`routeThreadId <= 0`) after `_threadId` resolved to a positive ID.
+   */
+  fun isSameThread(
+    routeThreadId: Long,
+    routeAddress: String,
+    currentThreadId: Long,
+    currentAddress: String,
+    comparisonKeyOf: (String) -> String,
+    e164Of: (String) -> String,
+    hasConflictingE164: (String, String) -> Boolean,
+  ): Boolean {
+    if (routeThreadId > 0L && currentThreadId == routeThreadId) return true
+    if (routeThreadId <= 0L) {
+      val targetAddr = routeAddress.trim()
+      val curAddr = currentAddress.trim()
+      if (targetAddr.isEmpty() && curAddr.isEmpty() && currentThreadId <= 0L) return true
+      if (targetAddr.isNotEmpty() && curAddr.isNotEmpty()) {
+        if (targetAddr.equals(curAddr, ignoreCase = true)) return true
+        val targetKey = comparisonKeyOf(targetAddr)
+        val curKey = comparisonKeyOf(curAddr)
+        if (targetKey.isNotEmpty() && targetKey == curKey) {
+          return !hasConflictingE164(e164Of(targetAddr), e164Of(curAddr))
+        }
+      }
+    }
+    return false
+  }
+}
+
 @HiltViewModel
 class SmsThreadViewModel @Inject constructor(
   savedStateHandle: SavedStateHandle,
@@ -99,6 +131,8 @@ class SmsThreadViewModel @Inject constructor(
   private var lastPersistedDraft: String = ""
   private var isSendingMessage = false
   private var isDeleted = false
+  @Volatile
+  private var isThreadScreenActive = false
 
   /** Synchronous Compose snapshot state so rapid typing never races with async flows. */
   var draftText by mutableStateOf(initialBody)
@@ -136,7 +170,7 @@ class SmsThreadViewModel @Inject constructor(
         Triple("", null, null)
       } else {
         val isReadOnly = SmsSenderClassifier.isReadOnlySender(addr)
-        val contact = if (!isReadOnly) contactsRepository.findContactByPhone(addr) else null
+        val contact = if (!isReadOnly) contactsRepository.findContactByPhoneWithFallback(addr) else null
         val display = contact?.displayName
           ?: if (isReadOnly) addr else normalizer.formatForDisplay(addr).ifBlank { addr }
         Triple(display, contact?.photoUri, contact?.contactId)
@@ -196,9 +230,16 @@ class SmsThreadViewModel @Inject constructor(
   fun syncRouteArgs(threadId: Long, address: String, body: String) {
     val curTid = _threadId.value
     val curAddr = _address.value
-    val targetAddr = address.trim()
-    val sameThread = (threadId > 0L && curTid == threadId) ||
-      (threadId <= 0L && curTid <= 0L && targetAddr.equals(curAddr, ignoreCase = true))
+    val region = normalizer.defaultRegion()
+    val sameThread = SmsThreadRouteMatcher.isSameThread(
+      routeThreadId = threadId,
+      routeAddress = address,
+      currentThreadId = curTid,
+      currentAddress = curAddr,
+      comparisonKeyOf = { normalizer.comparisonKey(it, region) },
+      e164Of = { normalizer.normalizeToE164(it, region) },
+      hasConflictingE164 = normalizer::hasConflictingE164,
+    )
     if (sameThread) {
       if (body.isNotBlank() && draftText.isBlank()) {
         onDraftChange(body)
@@ -232,9 +273,11 @@ class SmsThreadViewModel @Inject constructor(
           val resolvedTid = smsRepository.findThreadIdByAddress(addr) ?: -1L
           if (resolvedTid > 0L) {
             _threadId.value = resolvedTid
-            notificationManager.setThreadActive(resolvedTid, addr, true)
-            smsRepository.markThreadRead(resolvedTid)
-            notificationManager.cancelForThread(resolvedTid, addr)
+            if (isThreadScreenActive) {
+              notificationManager.setThreadActive(resolvedTid, addr, true)
+              smsRepository.markThreadRead(resolvedTid)
+              notificationManager.cancelForThread(resolvedTid, addr)
+            }
           }
         }
       }
@@ -301,7 +344,7 @@ class SmsThreadViewModel @Inject constructor(
       DefaultSimPreference.ASK -> defaultSlot
     }
 
-    if (tid > 0L) {
+    if (tid > 0L && isThreadScreenActive) {
       notificationManager.setThreadActive(tid, addr, true)
       smsRepository.markThreadRead(tid)
       notificationManager.cancelForThread(tid, addr)
@@ -309,6 +352,7 @@ class SmsThreadViewModel @Inject constructor(
   }
 
   fun onMarkReadIfNeeded() {
+    if (!isThreadScreenActive) return
     val tid = _threadId.value
     val addr = _address.value
     if (tid > 0L) {
@@ -320,10 +364,20 @@ class SmsThreadViewModel @Inject constructor(
   }
 
   fun setThreadActive(active: Boolean) {
-    notificationManager.setThreadActive(_threadId.value, _address.value, active)
+    isThreadScreenActive = active
+    val tid = _threadId.value
+    val addr = _address.value
+    notificationManager.setThreadActive(tid, addr, active)
+    if (active && tid > 0L) {
+      viewModelScope.launch {
+        smsRepository.markThreadRead(tid)
+        notificationManager.cancelForThread(tid, addr)
+      }
+    }
   }
 
   override fun onCleared() {
+    isThreadScreenActive = false
     notificationManager.setThreadActive(_threadId.value, _address.value, false)
     val tid = _threadId.value
     val pendingDraft = draftText

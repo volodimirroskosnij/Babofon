@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.SecureRandom
@@ -76,7 +77,16 @@ object BackupCrypto {
       outputStream.write(header)
       outputStream.flush()
       CipherOutputStream(outputStream, cipher).use { cipherOut ->
-        writePlaintext(cipherOut)
+        val nonClosingOut = object : FilterOutputStream(cipherOut) {
+          override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+          }
+          override fun close() {
+            // Let outer CipherOutputStream.use perform the single final flush & close (GCM tag).
+            out.flush()
+          }
+        }
+        writePlaintext(nonClosingOut)
         cipherOut.flush()
       }
     } finally {

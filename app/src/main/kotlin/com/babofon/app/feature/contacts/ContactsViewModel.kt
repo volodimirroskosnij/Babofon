@@ -9,23 +9,29 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
+import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.model.ContactRowUi
 import com.babofon.app.core.model.FavoriteContactUi
 import com.babofon.app.data.blocklist.BlockActionResult
 import com.babofon.app.data.blocklist.BlocklistRepository
+import com.babofon.app.data.contacts.ContactAccountFilter
+import com.babofon.app.data.contacts.ContactAccountOption
 import com.babofon.app.data.contacts.ContactsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface ContactsListItem {
@@ -37,11 +43,46 @@ sealed interface ContactsListItem {
 class ContactsViewModel @Inject constructor(
   private val contactsRepository: ContactsRepository,
   private val blocklistRepository: BlocklistRepository,
+  private val appPreferences: AppPreferences,
 ) : ViewModel() {
 
   init {
     blocklistRepository.ensureKeysObserverStarted()
     contactsRepository.ensureObserverStarted()
+  }
+
+  val contactAccountFilter: StateFlow<ContactAccountFilter?> = appPreferences.settingsFlow
+    .map<_, ContactAccountFilter?> { it.contactAccountFilter }
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5_000),
+      initialValue = null,
+    )
+
+  private val _contactAccountOptions = MutableStateFlow<List<ContactAccountOption>>(emptyList())
+  val contactAccountOptions: StateFlow<List<ContactAccountOption>> = _contactAccountOptions.asStateFlow()
+
+  private val _isLoadingContactAccounts = MutableStateFlow(false)
+  val isLoadingContactAccounts: StateFlow<Boolean> = _isLoadingContactAccounts.asStateFlow()
+
+  fun refreshContactAccounts() {
+    viewModelScope.launch {
+      _isLoadingContactAccounts.value = true
+      try {
+        _contactAccountOptions.value = contactsRepository.getContactAccountOptions()
+      } finally {
+        _isLoadingContactAccounts.value = false
+      }
+    }
+  }
+
+  fun setContactAccountFilter(filter: ContactAccountFilter) {
+    viewModelScope.launch {
+      withContext(NonCancellable) {
+        appPreferences.setContactAccountFilter(filter)
+        contactsRepository.syncFromSystem()
+      }
+    }
   }
 
   private val _searchQuery = MutableStateFlow("")

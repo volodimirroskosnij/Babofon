@@ -26,6 +26,8 @@ data class BackupSettingsPayload(
   val silentUnknownCallersEnabled: Boolean = false,
   val cameraFlashBlockEnabled: Boolean = false,
   val screenLayoutsJson: String? = null,
+  val contactAccountFilterMode: String? = null,
+  val contactAccountFilterKeys: List<String> = emptyList(),
 )
 
 data class BackupSmsEntry(

@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -106,6 +109,12 @@ fun IncomingCallEditorScreen(
   LaunchedEffect(savedIncomingLayout) {
     if (savedDraftJson == null) {
       draft = savedIncomingLayout
+    }
+  }
+
+  LaunchedEffect(viewModel) {
+    viewModel.saveCompletedEvents.collect {
+      onBackClick()
     }
   }
 
@@ -282,7 +291,7 @@ fun IncomingCallEditorScreen(
                   Text(stringResource(R.string.contact_photo_crop_reset), maxLines = 1)
                 }
                 Button(
-                  onClick = { viewModel.saveIncomingCallLayout(draft, onSaved = onBackClick) },
+                  onClick = { viewModel.saveIncomingCallLayout(draft) },
                   enabled = !isSaving,
                   contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                   modifier = Modifier.height(36.dp),
@@ -476,10 +485,14 @@ private fun ButtonInspectorCard(
       containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
     ),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(max = 360.dp),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      modifier = Modifier
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 14.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(

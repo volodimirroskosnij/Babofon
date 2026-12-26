@@ -91,6 +91,53 @@ object IgnoredCallMatchingPolicy {
   }
 }
 
+object MissedCallNotificationPolicy {
+  const val RECENT_IGNORE_RACE_WINDOW_MS = 20_000L
+
+  /**
+   * Decides whether Telecom's missed-call broadcast should post a fresh alert for [remainingRegular].
+   * Suppresses re-alerting for older unread regular missed calls whenever the newest event was ignored
+   * (including multi-missed broadcasts where Telecom omits EXTRA_NOTIFICATION_PHONE_NUMBER or when
+   * CallController already marked the ignored call log row as read).
+   */
+  fun shouldPostMissedAlert(
+    broadcastIsIgnored: Boolean,
+    ignoredTimestampsMillis: List<Long>,
+    regularTimestampsMillis: List<Long>,
+    latestRecentIgnoredStartedAtMillis: Long? = null,
+    latestRecentIgnoredEventAtMillis: Long? = null,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Boolean {
+    if (regularTimestampsMillis.isEmpty()) return false
+    val newestRegular = regularTimestampsMillis.max()
+    val newestIgnored = ignoredTimestampsMillis.maxOrNull()
+
+    if (newestIgnored != null && newestIgnored >= newestRegular) {
+      return false
+    }
+
+    if (broadcastIsIgnored) {
+      // Broadcast explicitly matched a recently ignored caller. Only notify if a strictly newer regular
+      // call arrived after the ignored call started.
+      val ref = newestIgnored ?: latestRecentIgnoredStartedAtMillis ?: return false
+      return newestRegular > ref + IgnoredCallMatchingPolicy.START_TIME_TOLERANCE_MS
+    }
+
+    // Even when Telecom omits the phone number (count > 1) and CallController already cleaned up the
+    // ignored call log entry, do not re-alert for strictly older unread regular calls.
+    if (
+      latestRecentIgnoredEventAtMillis != null &&
+      latestRecentIgnoredStartedAtMillis != null &&
+      (nowMillis - latestRecentIgnoredEventAtMillis) in 0L..RECENT_IGNORE_RACE_WINDOW_MS &&
+      newestRegular < latestRecentIgnoredStartedAtMillis - IgnoredCallMatchingPolicy.START_TIME_TOLERANCE_MS
+    ) {
+      return false
+    }
+
+    return true
+  }
+}
+
 /**
  * Tracks incoming calls that the user chose to ignore so missed-call notifications
  * are reliably suppressed even after the Telecom call object is destroyed.
@@ -214,6 +261,12 @@ class IgnoredCallTracker @Inject constructor(
       hasConflictingE164 = normalizer::hasConflictingE164,
     )
   }
+
+  fun latestRecentIgnoredRecord(nowMillis: Long = System.currentTimeMillis()): IgnoredCallRecord? =
+    synchronized(lock) {
+      pruneLocked(nowMillis)
+      records.maxByOrNull { maxOf(it.endedAtMillis, it.ignoredAtMillis) }
+    }
 
   private fun pruneLocked(nowMillis: Long) {
     val kept = IgnoredCallMatchingPolicy.pruneExpired(records, nowMillis)

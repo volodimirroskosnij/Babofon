@@ -14,6 +14,7 @@ import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import androidx.compose.runtime.Immutable
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.core.phone.PhoneNumberNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -50,6 +51,32 @@ data class BlockedNumbersSnapshot(
   val keys: Set<String> = emptySet(),
   val e164ByKey: Map<String, Set<String>> = emptyMap(),
 )
+
+object BlocklistMatchingPolicy {
+  fun isPrecomputedBlocked(
+    snapshot: BlockedNumbersSnapshot,
+    comparisonKey: String,
+    e164: String,
+    hasConflictingE164: (String, String) -> Boolean,
+  ): Boolean {
+    if (comparisonKey.isEmpty() || comparisonKey !in snapshot.keys) return false
+    val blockedE164s = snapshot.e164ByKey[comparisonKey]
+    if (blockedE164s.isNullOrEmpty() || !e164.startsWith("+")) return true
+    return blockedE164s.any { candidate -> !hasConflictingE164(e164, candidate) }
+  }
+
+  fun matchesEntryForUnblock(
+    targetKey: String,
+    targetE164: String,
+    entryKey: String,
+    entryE164: String,
+    hasConflictingE164: (String, String) -> Boolean,
+  ): Boolean {
+    if (targetKey.isEmpty() || entryKey != targetKey) return false
+    return !targetE164.startsWith("+") || !entryE164.startsWith("+") ||
+      !hasConflictingE164(targetE164, entryE164)
+  }
+}
 
 sealed interface BlockActionResult {
   data class Success(val count: Int) : BlockActionResult
@@ -121,30 +148,41 @@ class BlocklistRepository @Inject constructor(
     snapshot: BlockedNumbersSnapshot,
     comparisonKey: String,
     e164: String,
-  ): Boolean {
-    if (comparisonKey.isEmpty() || comparisonKey !in snapshot.keys) return false
-    val blockedE164s = snapshot.e164ByKey[comparisonKey]
-    if (blockedE164s.isNullOrEmpty() || !e164.startsWith("+")) return true
-    return blockedE164s.any { candidate -> !normalizer.hasConflictingE164(e164, candidate) }
-  }
+  ): Boolean = BlocklistMatchingPolicy.isPrecomputedBlocked(
+    snapshot = snapshot,
+    comparisonKey = comparisonKey,
+    e164 = e164,
+    hasConflictingE164 = normalizer::hasConflictingE164,
+  )
 
   suspend fun toggleBlockNumbers(numbers: List<String>): Pair<Boolean, BlockActionResult?> =
     withContext(Dispatchers.IO) {
       val clean = numbers.filter { it.isNotBlank() }
       if (clean.isEmpty()) return@withContext false to null
       if (!canManageBlocklist()) return@withContext false to BlockActionResult.RoleRequired
+      if (cachedSnapshot == null) {
+        loadAllBlocked()
+      }
       val blockedNumbers = clean.filter { isBlocked(it) }
       if (blockedNumbers.isNotEmpty()) {
         val allUnblocked = blockedNumbers.all { unblockNumber(it) }
         false to if (allUnblocked) {
           null
         } else {
-          BlockActionResult.Error(context.getString(R.string.blocklist_error_failed))
+          BlockActionResult.Error(AppLocaleManager.localizedContext(context).getString(R.string.blocklist_error_failed))
         }
       } else {
         true to blockNumbers(clean)
       }
     }
+
+  suspend fun isBlockedAsync(number: String): Boolean = withContext(Dispatchers.IO) {
+    if (number.isBlank() || !canManageBlocklist()) return@withContext false
+    if (cachedSnapshot == null) {
+      loadAllBlocked()
+    }
+    isBlocked(number)
+  }
 
   fun isBlocked(number: String): Boolean {
     if (number.isBlank() || !canManageBlocklist()) return false
@@ -228,6 +266,9 @@ class BlocklistRepository @Inject constructor(
 
   suspend fun blockNumbers(numbers: List<String>): BlockActionResult = withContext(Dispatchers.IO) {
     if (!canManageBlocklist()) return@withContext BlockActionResult.RoleRequired
+    if (cachedSnapshot == null) {
+      loadAllBlocked()
+    }
     val telephony = context.getSystemService(TelephonyManager::class.java)
     val cleanedNumbers = numbers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val region = normalizer.defaultRegion()
@@ -259,7 +300,7 @@ class BlocklistRepository @Inject constructor(
       }.onFailure { err ->
         if (cleanedNumbers.size == 1) {
           return@withContext BlockActionResult.Error(
-            err.message ?: context.getString(R.string.blocklist_error_failed),
+            err.message ?: AppLocaleManager.localizedContext(context).getString(R.string.blocklist_error_failed),
           )
         }
       }
@@ -274,21 +315,22 @@ class BlocklistRepository @Inject constructor(
     val targetKey = normalizeLookupKey(number, region)
     val directOk = runCatching { BlockedNumberContract.unblock(context, number) > 0 }.getOrDefault(false)
     val currentItems = loadAllBlocked()
-    if (directOk) return@withContext true
 
     var deletedByKey = false
     if (targetKey.isNotEmpty()) {
       val targetE164 = normalizer.normalizeToE164(number, region)
       currentItems.filter { item ->
         val raw = item.originalNumber.ifBlank { item.e164Number }
-        if (normalizeLookupKey(raw, region) != targetKey) {
-          false
-        } else {
-          val candidateE164 = item.e164Number.takeIf { it.startsWith("+") }
-            ?: normalizer.normalizeToE164(raw, region)
-          !targetE164.startsWith("+") || !candidateE164.startsWith("+") ||
-            !normalizer.hasConflictingE164(targetE164, candidateE164)
-        }
+        val entryKey = normalizeLookupKey(raw, region)
+        val entryE164 = item.e164Number.takeIf { it.startsWith("+") }
+          ?: normalizer.normalizeToE164(raw, region)
+        BlocklistMatchingPolicy.matchesEntryForUnblock(
+          targetKey = targetKey,
+          targetE164 = targetE164,
+          entryKey = entryKey,
+          entryE164 = entryE164,
+          hasConflictingE164 = normalizer::hasConflictingE164,
+        )
       }.forEach { item ->
         val removed = runCatching {
           resolver.delete(ContentUris.withAppendedId(BlockedNumbers.CONTENT_URI, item.id), null, null) > 0
@@ -299,7 +341,7 @@ class BlocklistRepository @Inject constructor(
         loadAllBlocked()
       }
     }
-    deletedByKey
+    directOk || deletedByKey
   }
 
   suspend fun unblockById(id: Long): Boolean = withContext(Dispatchers.IO) {

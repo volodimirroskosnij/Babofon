@@ -17,9 +17,9 @@ object SmsStatusMapper {
     Telephony.Sms.MESSAGE_TYPE_FAILED -> SmsDeliveryStatus.FAILED
     Telephony.Sms.MESSAGE_TYPE_OUTBOX, Telephony.Sms.MESSAGE_TYPE_QUEUED, Telephony.Sms.MESSAGE_TYPE_DRAFT ->
       SmsDeliveryStatus.SENDING
-    Telephony.Sms.MESSAGE_TYPE_SENT -> when (status) {
-      Telephony.Sms.STATUS_COMPLETE -> SmsDeliveryStatus.DELIVERED
-      Telephony.Sms.STATUS_FAILED -> SmsDeliveryStatus.FAILED
+    Telephony.Sms.MESSAGE_TYPE_SENT -> when {
+      status == Telephony.Sms.STATUS_COMPLETE -> SmsDeliveryStatus.DELIVERED
+      status >= Telephony.Sms.STATUS_FAILED -> SmsDeliveryStatus.FAILED
       else -> SmsDeliveryStatus.SENT
     }
     else -> SmsDeliveryStatus.SENT
@@ -69,6 +69,6 @@ object SmsSenderClassifier {
   fun isReadOnlySender(address: String): Boolean {
     val trimmed = address.trim()
     if (trimmed.isEmpty()) return true
-    return trimmed.any { it.isLetter() }
+    return trimmed.any { it.isLetter() } || trimmed.none { it.isDigit() }
   }
 }

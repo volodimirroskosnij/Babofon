@@ -11,6 +11,7 @@ import android.telecom.TelecomManager
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import com.babofon.app.R
+import com.babofon.app.core.common.AppLocaleManager
 import com.babofon.app.core.datastore.AppPreferences
 import com.babofon.app.core.model.DefaultSimPreference
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -45,7 +46,9 @@ class CallPlacer @Inject constructor(
     withContext(Dispatchers.IO) {
       val cleaned = rawNumber.trim()
       if (cleaned.isEmpty()) {
-        return@withContext CallPlacementResult.Failed(context.getString(R.string.call_error_empty_number))
+        return@withContext CallPlacementResult.Failed(
+          AppLocaleManager.localizedContext(context).getString(R.string.call_error_empty_number),
+        )
       }
 
       if (isEmergencyNumberInternal(cleaned)) {
@@ -92,7 +95,9 @@ class CallPlacer @Inject constructor(
   @SuppressLint("MissingPermission")
   private fun placeWithHandleInternal(number: String, handle: PhoneAccountHandle?): CallPlacementResult {
     val telecom = context.getSystemService(TelecomManager::class.java)
-      ?: return CallPlacementResult.Failed(context.getString(R.string.call_error_unavailable))
+      ?: return CallPlacementResult.Failed(
+        AppLocaleManager.localizedContext(context).getString(R.string.call_error_unavailable),
+      )
 
     val uri = Uri.fromParts("tel", number.trim(), null)
     val extras = Bundle().apply {
@@ -104,7 +109,9 @@ class CallPlacer @Inject constructor(
       telecom.placeCall(uri, extras)
       CallPlacementResult.Placed
     }.getOrElse { err ->
-      CallPlacementResult.Failed(err.message ?: context.getString(R.string.call_error_failed))
+      CallPlacementResult.Failed(
+        err.message ?: AppLocaleManager.localizedContext(context).getString(R.string.call_error_failed),
+      )
     }
   }
 
@@ -133,6 +140,8 @@ class CallPlacer @Inject constructor(
       CallPlacementResult.Placed
     }
   }.getOrElse { err ->
-    CallPlacementResult.Failed(err.message ?: context.getString(R.string.call_error_failed))
+    CallPlacementResult.Failed(
+      err.message ?: AppLocaleManager.localizedContext(context).getString(R.string.call_error_failed),
+    )
   }
 }

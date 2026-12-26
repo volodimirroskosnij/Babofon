@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,11 +13,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,6 +29,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,6 +49,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -59,6 +66,8 @@ import com.babofon.app.core.designsystem.QuickActionButtons
 import com.babofon.app.core.designsystem.pagedRefreshStateItems
 import com.babofon.app.core.model.ContactRowUi
 import com.babofon.app.data.blocklist.BlockActionResult
+import com.babofon.app.data.contacts.ContactAccountFilter
+import com.babofon.app.feature.settings.ContactAccountsPickerDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +82,9 @@ fun ContactsScreen(
   viewModel: ContactsViewModel = hiltViewModel(),
 ) {
   val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+  val contactAccountFilter by viewModel.contactAccountFilter.collectAsStateWithLifecycle()
+  val contactAccountOptions by viewModel.contactAccountOptions.collectAsStateWithLifecycle()
+  val isLoadingContactAccounts by viewModel.isLoadingContactAccounts.collectAsStateWithLifecycle()
   val lazyContacts = viewModel.pagedContacts.collectAsLazyPagingItems()
   val searchQuery = viewModel.searchQuery
   val context = LocalContext.current
@@ -81,6 +93,7 @@ fun ContactsScreen(
   var selectedContactIds by rememberSaveable(stateSaver = LongSetSaver) { mutableStateOf(emptySet()) }
   var showSelectionMenu by remember { mutableStateOf(false) }
   var pendingDeleteContactIds by rememberSaveable(stateSaver = LongSetSaver) { mutableStateOf(emptySet()) }
+  var showAccountsDialog by rememberSaveable { mutableStateOf(false) }
   val isSelectionMode = selectedContactIds.isNotEmpty()
 
   BackHandler(enabled = isSelectionMode) {
@@ -273,12 +286,69 @@ fun ContactsScreen(
         }
       }
 
-      pagedRefreshStateItems(
-        loadState = lazyContacts.loadState.refresh,
-        itemCount = lazyContacts.itemCount,
-        emptyTextRes = R.string.contacts_empty,
-        keyPrefix = "contacts",
-      )
+      if (contactAccountFilter?.isNone == true && searchQuery.isBlank() && lazyContacts.itemCount == 0) {
+        item(key = "no_account_selected", contentType = "no_account_selected") {
+          Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 20.dp, vertical = 28.dp),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(52.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    painter = painterResource(R.drawable.ic_people),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp),
+                  )
+                }
+              }
+              Text(
+                text = stringResource(R.string.contacts_no_account_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+              )
+              Text(
+                text = stringResource(R.string.contacts_no_account_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(2.dp))
+              Button(
+                onClick = {
+                  viewModel.refreshContactAccounts()
+                  showAccountsDialog = true
+                },
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Text(stringResource(R.string.contacts_choose_account_btn))
+              }
+            }
+          }
+        }
+      } else {
+        pagedRefreshStateItems(
+          loadState = lazyContacts.loadState.refresh,
+          itemCount = lazyContacts.itemCount,
+          emptyTextRes = R.string.contacts_empty,
+          keyPrefix = "contacts",
+        )
+      }
 
       items(
         count = lazyContacts.itemCount,
@@ -402,6 +472,16 @@ fun ContactsScreen(
           Text(stringResource(R.string.contact_cancel))
         }
       },
+    )
+  }
+
+  if (showAccountsDialog) {
+    ContactAccountsPickerDialog(
+      initialFilter = contactAccountFilter ?: ContactAccountFilter.None,
+      options = contactAccountOptions,
+      isLoadingOptions = isLoadingContactAccounts,
+      onSave = viewModel::setContactAccountFilter,
+      onDismiss = { showAccountsDialog = false },
     )
   }
 }

@@ -16,15 +16,24 @@ object SmsIntentParser {
       scheme.equals("mms", ignoreCase = true) ||
       scheme.equals("mmsto", ignoreCase = true)
 
+  fun parseRecipientsFromSchemeSpecificPart(schemeSpecificPart: String?): List<String> {
+    val rawRecipients = schemeSpecificPart
+      ?.substringBefore('?')
+      ?.trim()
+      ?.removePrefix("//")
+      ?.trim()
+      .orEmpty()
+    return rawRecipients.split(',', ';')
+      .map { it.trim() }
+      .filter { it.isNotEmpty() }
+  }
+
   fun parse(intent: Intent?): ParsedSmsIntent? {
     if (intent == null) return null
     val uri = intent.data
     if (uri == null || !isSmsScheme(uri.scheme)) return null
 
-    val rawRecipients = uri.schemeSpecificPart?.substringBefore('?')?.trim().orEmpty()
-    val recipients = rawRecipients.split(',', ';')
-      .map { it.trim() }
-      .filter { it.isNotEmpty() }
+    val recipients = parseRecipientsFromSchemeSpecificPart(uri.schemeSpecificPart)
 
     val uriBody = extractQueryBody(uri)
     val body = intent.getStringExtra("sms_body")

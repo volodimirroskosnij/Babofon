@@ -75,6 +75,7 @@ class GitHubUpdateRepository @Inject constructor(
     File(context.cacheDir, "updates_staging").apply { mkdirs() }
   }
   private val apkMutex = Mutex()
+  private val themesMutex = Mutex()
 
   private val _remoteThemePacks = MutableStateFlow<List<RemoteThemePack>>(emptyList())
   val remoteThemePacks: StateFlow<List<RemoteThemePack>> = _remoteThemePacks.asStateFlow()
@@ -84,8 +85,10 @@ class GitHubUpdateRepository @Inject constructor(
 
   init {
     repoScope.launch(ioDispatcher) {
-      _remoteThemePacks.value = loadCachedThemePacks()
-      _remoteThemeCacheLoaded.value = true
+      themesMutex.withLock {
+        _remoteThemePacks.value = loadCachedThemePacks()
+        _remoteThemeCacheLoaded.value = true
+      }
     }
   }
 
@@ -214,10 +217,10 @@ class GitHubUpdateRepository @Inject constructor(
   }
 
   fun installedVersionName(): String =
-    currentPackageInfo()?.versionName ?: "0.5.2"
+    currentPackageInfo()?.versionName ?: "0.5.3"
 
   fun installedVersionCode(): Long =
-    currentPackageInfo()?.let { packageLongVersionCode(it) } ?: 502L
+    currentPackageInfo()?.let { packageLongVersionCode(it) } ?: 503L
 
   fun isUpdatedOverExistingInstall(): Boolean =
     currentPackageInfo()?.let { it.lastUpdateTime > it.firstInstallTime } == true
@@ -228,6 +231,7 @@ class GitHubUpdateRepository @Inject constructor(
   fun createUnknownSourcesIntent(): Intent =
     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
       data = Uri.fromParts("package", context.packageName, null)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
   fun createInstallApkIntent(apkUri: Uri): Intent =
@@ -287,24 +291,26 @@ class GitHubUpdateRepository @Inject constructor(
           lastError = "Invalid themes/manifest.json format"
           continue
         }
-        val previous = if (themesFile.exists()) {
-          runCatching { ThemePackRegistry.parseRemoteManifestOrNull(themesFile.readText(Charsets.UTF_8)) }.getOrNull()
-        } else {
-          null
+        return@withContext themesMutex.withLock {
+          val previous = if (themesFile.exists()) {
+            runCatching { ThemePackRegistry.parseRemoteManifestOrNull(themesFile.readText(Charsets.UTF_8)) }.getOrNull()
+          } else {
+            null
+          }
+          val unchanged = (previous != null && parsed == previous) ||
+            (previous == null && parsed.packs.isEmpty())
+          if (unchanged) {
+            return@withLock ResourceSyncResult.NoChanges
+          }
+          val summaryUk = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = true)
+          val summaryEn = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = false)
+          writeThemesAtomically(raw)
+          _remoteThemePacks.value = parsed.packs
+          ResourceSyncResult.Updated(
+            summaryUk = summaryUk,
+            summaryEn = summaryEn,
+          )
         }
-        val unchanged = (previous != null && parsed == previous) ||
-          (previous == null && parsed.packs.isEmpty())
-        if (unchanged) {
-          return@withContext ResourceSyncResult.NoChanges
-        }
-        val summaryUk = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = true)
-        val summaryEn = GitHubUpdateCodec.buildThemeSyncSummary(previous, parsed, isUkrainian = false)
-        writeThemesAtomically(raw)
-        _remoteThemePacks.value = parsed.packs
-        return@withContext ResourceSyncResult.Updated(
-          summaryUk = summaryUk,
-          summaryEn = summaryEn,
-        )
       } else {
         lastError = res.exceptionOrNull()?.message
       }

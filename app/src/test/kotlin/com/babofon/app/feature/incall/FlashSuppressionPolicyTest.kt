@@ -32,32 +32,52 @@ class FlashSuppressionPolicyTest {
         elapsedSinceLastAttemptMs = 1000L,
       ),
     )
+    assertFalse(
+      FlashSuppressionPolicy.shouldAttemptForceOff(
+        isSuppressing = false,
+        torchEnabled = false,
+        attemptsSoFar = 0,
+        elapsedSinceLastAttemptMs = 1000L,
+      ),
+    )
   }
 
   @Test
-  fun shouldAttemptForceOff_enforcesCooldownAndAttemptCap() {
-    assertFalse(
-      FlashSuppressionPolicy.shouldAttemptForceOff(
-        isSuppressing = true,
-        torchEnabled = true,
-        attemptsSoFar = 1,
-        elapsedSinceLastAttemptMs = FlashSuppressionPolicy.MIN_RETRY_INTERVAL_MS - 1L,
-      ),
-    )
-    assertTrue(
-      FlashSuppressionPolicy.shouldAttemptForceOff(
-        isSuppressing = true,
-        torchEnabled = true,
-        attemptsSoFar = 1,
-        elapsedSinceLastAttemptMs = FlashSuppressionPolicy.MIN_RETRY_INTERVAL_MS,
-      ),
-    )
+  fun shouldAttemptForceOff_enforcesCooldownAndAttemptCapAcrossAllBudgetSteps() {
+    for (attempt in 1 until FlashSuppressionPolicy.MAX_ATTEMPTS_PER_CAMERA) {
+      assertFalse(
+        "attempt=$attempt below cooldown",
+        FlashSuppressionPolicy.shouldAttemptForceOff(
+          isSuppressing = true,
+          torchEnabled = true,
+          attemptsSoFar = attempt,
+          elapsedSinceLastAttemptMs = FlashSuppressionPolicy.MIN_RETRY_INTERVAL_MS - 1L,
+        ),
+      )
+      assertTrue(
+        "attempt=$attempt at cooldown",
+        FlashSuppressionPolicy.shouldAttemptForceOff(
+          isSuppressing = true,
+          torchEnabled = true,
+          attemptsSoFar = attempt,
+          elapsedSinceLastAttemptMs = FlashSuppressionPolicy.MIN_RETRY_INTERVAL_MS,
+        ),
+      )
+    }
     assertFalse(
       FlashSuppressionPolicy.shouldAttemptForceOff(
         isSuppressing = true,
         torchEnabled = true,
         attemptsSoFar = FlashSuppressionPolicy.MAX_ATTEMPTS_PER_CAMERA,
         elapsedSinceLastAttemptMs = 10_000L,
+      ),
+    )
+    assertFalse(
+      FlashSuppressionPolicy.shouldAttemptForceOff(
+        isSuppressing = true,
+        torchEnabled = true,
+        attemptsSoFar = FlashSuppressionPolicy.MAX_ATTEMPTS_PER_CAMERA + 5,
+        elapsedSinceLastAttemptMs = 999_999L,
       ),
     )
   }

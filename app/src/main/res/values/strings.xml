@@ -35,35 +35,28 @@
     <string name="dialpad_preview_hint">Enter number</string>
 
     <!-- Onboarding / Permissions -->
-    <string name="onboarding_title">Permissions Required</string>
-    <string name="onboarding_subtitle">Grant access to calls, contacts, SMS, notifications, and Bluetooth to work as intended.</string>
-    <string name="onboarding_grant_permissions">Grant Permissions</string>
-    <string name="onboarding_open_settings">Open App Settings</string>
-    <string name="onboarding_permissions_granted">All required runtime permissions granted</string>
-    <string name="onboarding_permissions_partial">Required permissions granted (optional permissions skipped)</string>
-    <string name="onboarding_permissions_missing">Waiting for required permissions</string>
-    <string name="onboarding_roles_title">Default App Roles</string>
-    <string name="onboarding_roles_note">Set this app as Default Phone and Default SMS App to handle incoming calls, blocklists, and SMS.</string>
+    <string name="onboarding_title">Quick setup</string>
+    <string name="onboarding_subtitle">Allow access for calls, contacts, and SMS.</string>
+    <string name="onboarding_permissions_section">Permissions</string>
+    <string name="onboarding_grant_permissions">Grant permissions</string>
+    <string name="onboarding_open_settings">Open app settings</string>
+    <string name="onboarding_permissions_granted">Granted</string>
+    <string name="onboarding_roles_title">Default apps</string>
     <string name="onboarding_role_dialer">Default Phone App</string>
     <string name="onboarding_role_sms">Default SMS App</string>
-    <string name="onboarding_role_set">Set Default</string>
+    <string name="onboarding_role_set">Choose</string>
     <string name="onboarding_role_active">Active</string>
     <string name="onboarding_role_switch">Switch</string>
-    <string name="onboarding_continue">Continue to App</string>
-    <string name="onboarding_waiting_hint">Please grant all runtime permissions above to continue.</string>
-    <string name="onboarding_denied_settings_hint">If the system prompt no longer appears, tap Open App Settings to grant permissions manually.</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_waiting_hint">Grant required permissions above to continue.</string>
+    <string name="onboarding_denied_settings_hint">If the system dialog no longer appears, grant permissions in App Settings.</string>
 
     <!-- Permission groups -->
     <string name="perm_contacts_title">Contacts</string>
-    <string name="perm_contacts_desc">Read, create, and edit your contacts.</string>
     <string name="perm_phone_title">Phone &amp; Call Log</string>
-    <string name="perm_phone_desc">Make calls, read SIM info, and view call history.</string>
     <string name="perm_sms_title">SMS Messages</string>
-    <string name="perm_sms_desc">Read, send, and receive SMS messages.</string>
     <string name="perm_notifications_title">Notifications</string>
-    <string name="perm_notifications_desc">Show incoming call alerts and new SMS notifications.</string>
     <string name="perm_bluetooth_title">Bluetooth Devices</string>
-    <string name="perm_bluetooth_desc">Route call audio to Bluetooth headsets.</string>
 
     <!-- Settings -->
     <string name="settings_appearance">Appearance</string>
@@ -75,6 +68,9 @@
     <string name="lang_system">System</string>
     <string name="lang_en">English</string>
     <string name="lang_uk">Українська</string>
+    <string name="lang_short_system">Auto</string>
+    <string name="lang_short_uk">UK</string>
+    <string name="lang_short_en">EN</string>
     <string name="settings_sim_section">Dual SIM</string>
     <string name="settings_default_sim">Default SIM</string>
     <string name="settings_calls_section">Calls</string>
@@ -397,6 +393,7 @@
     <string name="settings_contact_accounts_title">Contact accounts</string>
     <string name="settings_contact_accounts_desc">Show contacts and identify callers/SMS only from selected accounts</string>
     <string name="settings_contact_accounts_dialog_title">Contact accounts</string>
+    <string name="settings_contact_accounts_none">None selected</string>
     <string name="settings_contact_accounts_all">All accounts</string>
     <string name="settings_contact_accounts_all_desc">Use contacts from every account on this phone</string>
     <string name="settings_contact_accounts_empty">No contact accounts found</string>
@@ -404,6 +401,9 @@
     <string name="settings_contact_accounts_type_device">Saved on device</string>
     <string name="settings_contact_accounts_type_sim">SIM card</string>
     <string name="settings_contact_accounts_selected_count">%1$d accounts selected</string>
+    <string name="contacts_no_account_title">No contact account selected</string>
+    <string name="contacts_no_account_desc">Choose an email or account to show your contacts, caller ID, and SMS names.</string>
+    <string name="contacts_choose_account_btn">Choose account</string>
     <plurals name="contact_account_count">
         <item quantity="one">%1$d contact</item>
         <item quantity="other">%1$d contacts</item>

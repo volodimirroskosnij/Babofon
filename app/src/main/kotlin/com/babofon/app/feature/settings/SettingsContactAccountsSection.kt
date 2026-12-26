@@ -2,6 +2,7 @@ package com.babofon.app.feature.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,17 +38,38 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.babofon.app.R
+import com.babofon.app.data.contacts.ContactAccountFilter
 import com.babofon.app.data.contacts.ContactAccountFilterCodec
+import com.babofon.app.data.contacts.ContactAccountFilterMode
 import com.babofon.app.data.contacts.ContactAccountOption
 import java.util.Locale
 
+private val ContactAccountFilterSaver: Saver<ContactAccountFilter, ArrayList<String>> = Saver(
+  save = { filter ->
+    ArrayList<String>(filter.selectedKeys.size + 1).apply {
+      add(filter.mode.name)
+      addAll(filter.selectedKeys)
+    }
+  },
+  restore = { saved ->
+    val mode = saved.firstOrNull()?.let {
+      runCatching { ContactAccountFilterMode.valueOf(it) }.getOrNull()
+    } ?: ContactAccountFilterMode.NONE
+    when (mode) {
+      ContactAccountFilterMode.ALL -> ContactAccountFilter.All
+      ContactAccountFilterMode.NONE -> ContactAccountFilter.None
+      ContactAccountFilterMode.SELECTED -> ContactAccountFilter.selected(saved.drop(1).toSet())
+    }
+  },
+)
+
 @Composable
 internal fun ContactAccountsSettingsCard(
-  selectedKeys: Set<String>,
+  filter: ContactAccountFilter,
   options: List<ContactAccountOption>,
   onOpenPicker: () -> Unit,
 ) {
-  val summaryText = resolveSelectedAccountsSummary(selectedKeys, options)
+  val summaryText = resolveSelectedAccountsSummary(filter, options)
 
   SettingsCard {
     Row(
@@ -67,7 +92,7 @@ internal fun ContactAccountsSettingsCard(
         Text(
           text = summaryText,
           style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.primary,
+          color = if (filter.isNone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
           fontWeight = FontWeight.Medium,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
@@ -89,18 +114,21 @@ internal fun ContactAccountsSettingsCard(
 }
 
 @Composable
-internal fun ContactAccountsPickerDialog(
-  initialSelectedKeys: Set<String>,
+fun ContactAccountsPickerDialog(
+  initialFilter: ContactAccountFilter,
   options: List<ContactAccountOption>,
-  onSave: (Set<String>) -> Unit,
+  isLoadingOptions: Boolean = false,
+  onSave: (ContactAccountFilter) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var draftKeys by remember(initialSelectedKeys) { mutableStateOf(initialSelectedKeys) }
+  var draft by rememberSaveable(initialFilter, stateSaver = ContactAccountFilterSaver) {
+    mutableStateOf(initialFilter)
+  }
 
   // Include any saved key whose account is no longer present on the device so the user can uncheck it.
-  val mergedOptions = remember(options, initialSelectedKeys) {
+  val mergedOptions = remember(options, initialFilter) {
     val existingKeys = options.mapTo(HashSet()) { it.key }
-    val orphans = initialSelectedKeys
+    val orphans = initialFilter.selectedKeys
       .filterNot { it in existingKeys }
       .mapNotNull { key ->
         ContactAccountFilterCodec.parseKey(key)?.let { parsed ->
@@ -114,6 +142,7 @@ internal fun ContactAccountsPickerDialog(
       }
     options + orphans
   }
+  val allKnownKeys = remember(mergedOptions) { mergedOptions.mapTo(HashSet()) { it.key } }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -126,12 +155,14 @@ internal fun ContactAccountsPickerDialog(
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        val allSelected = draftKeys.isEmpty()
+        val allSelected = draft.isAll
         Row(
           modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { draftKeys = emptySet() }
+            .clickable {
+              draft = if (allSelected) ContactAccountFilter.None else ContactAccountFilter.All
+            }
             .padding(horizontal = 4.dp, vertical = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -139,11 +170,7 @@ internal fun ContactAccountsPickerDialog(
           Checkbox(
             checked = allSelected,
             onCheckedChange = { checked ->
-              if (checked) {
-                draftKeys = emptySet()
-              } else if (mergedOptions.isNotEmpty()) {
-                draftKeys = setOf(mergedOptions.first().key)
-              }
+              draft = if (checked) ContactAccountFilter.All else ContactAccountFilter.None
             },
           )
           Column(modifier = Modifier.weight(1f)) {
@@ -162,7 +189,16 @@ internal fun ContactAccountsPickerDialog(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        if (mergedOptions.isEmpty()) {
+        if (isLoadingOptions && mergedOptions.isEmpty()) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 20.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+          }
+        } else if (mergedOptions.isEmpty()) {
           Text(
             text = stringResource(R.string.settings_contact_accounts_empty),
             style = MaterialTheme.typography.bodyMedium,
@@ -172,13 +208,13 @@ internal fun ContactAccountsPickerDialog(
         } else {
           mergedOptions.forEach { option ->
             val key = option.key
-            val checked = key in draftKeys
+            val checked = draft.isAll || key in draft.selectedKeys
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .clickable {
-                  draftKeys = ContactAccountFilterCodec.toggleKey(draftKeys, key)
+                  draft = ContactAccountFilterCodec.toggleAccount(draft, key, allKnownKeys)
                 }
                 .padding(horizontal = 4.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
@@ -187,7 +223,7 @@ internal fun ContactAccountsPickerDialog(
               Checkbox(
                 checked = checked,
                 onCheckedChange = {
-                  draftKeys = ContactAccountFilterCodec.toggleKey(draftKeys, key)
+                  draft = ContactAccountFilterCodec.toggleAccount(draft, key, allKnownKeys)
                 },
               )
               Column(modifier = Modifier.weight(1f)) {
@@ -225,7 +261,7 @@ internal fun ContactAccountsPickerDialog(
     confirmButton = {
       TextButton(
         onClick = {
-          onSave(draftKeys)
+          onSave(draft)
           onDismiss()
         },
       ) {
@@ -241,15 +277,18 @@ internal fun ContactAccountsPickerDialog(
 }
 
 @Composable
-private fun resolveSelectedAccountsSummary(
-  selectedKeys: Set<String>,
+fun resolveSelectedAccountsSummary(
+  filter: ContactAccountFilter,
   options: List<ContactAccountOption>,
 ): String {
-  if (selectedKeys.isEmpty()) {
+  if (filter.isNone) {
+    return stringResource(R.string.settings_contact_accounts_none)
+  }
+  if (filter.isAll) {
     return stringResource(R.string.settings_contact_accounts_all)
   }
   val optionByKey = options.associateBy { it.key }
-  val labels = selectedKeys.map { key ->
+  val labels = filter.selectedKeys.map { key ->
     val opt = optionByKey[key]
     if (opt != null) {
       accountDisplayTitle(opt.accountName, opt.accountType)
